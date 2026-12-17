@@ -65,15 +65,22 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var codeInput: EditText
     private lateinit var homeBatteryBtn: Button
 
-    // règles (cible qui crée la partie)
+    // salon d'attente (avant le lancement, ou pour rejoindre une partie en cours)
     private lateinit var rulesView: View
     private lateinit var rulesMap: MapView
+    private lateinit var lobbyTitle: TextView
     private lateinit var lobbyText: TextView
+    private lateinit var roleTargetBtn: Button
+    private lateinit var roleHunterBtn: Button
+    private lateinit var playersText: TextView
+    private lateinit var hostRules: LinearLayout
+    private lateinit var rulesSummary: TextView
+    private lateinit var launchBtn: Button
+    private lateinit var leaveBtn: Button
+    private val termLabels = mutableListOf<Pair<TextView, (Terms) -> String>>()
     private var rulesMyLoc: MyLocationNewOverlay? = null
     private var zoneCenter: GeoPoint? = null
     private var zonePolygon: Polygon? = null
-    private var showingRules = false
-    @Volatile private var lobbyRunning = false
 
     // partie
     private lateinit var gameView: View
@@ -86,6 +93,9 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var targetRow2: LinearLayout
     private lateinit var hunterRow1: LinearLayout
     private lateinit var hunterRow2: LinearLayout
+    private lateinit var targetFocusBtn: Button
+    private lateinit var hunterCaughtBtn: Button
+    private lateinit var targetCaughtBtn: Button
     private lateinit var scrambleBtn: Button
     private lateinit var skipBtn: Button
     private var mapSig = ""
@@ -144,7 +154,6 @@ class MainActivity : Activity(), SensorEventListener {
         ensureService()
         setupMyLoc()
         rulesMyLoc?.enableMyLocation()
-        if (showingRules) startLobby()
         sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let {
             sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
         }
@@ -155,7 +164,6 @@ class MainActivity : Activity(), SensorEventListener {
         handler.removeCallbacks(ticker)
         myLoc?.disableMyLocation()
         rulesMyLoc?.disableMyLocation()
-        lobbyRunning = false
         sensorManager?.unregisterListener(this)
         listOf(map, rulesMap, endMap).forEach { it.onPause() }
         super.onPause()
@@ -163,11 +171,8 @@ class MainActivity : Activity(), SensorEventListener {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (showingRules && store.role == Store.ROLE_NONE) closeRules()
-        else {
-            @Suppress("DEPRECATION")
-            super.onBackPressed()
-        }
+        @Suppress("DEPRECATION")
+        super.onBackPressed()
     }
 
     private fun ensureService() {
@@ -271,14 +276,14 @@ class MainActivity : Activity(), SensorEventListener {
         col.addView(codeCard)
 
         col.addView(View(this), LinearLayout.LayoutParams(1, dp(8)))
-        col.addView(bigButton("🎯  Créer une partie (je suis la cible)", pal.red) { onCreateClicked() })
-        col.addView(bigButton("🏃  Rejoindre comme cible", pal.redDark) { onJoinTargetClicked() })
-        col.addView(bigButton("🔎  Rejoindre comme chasseur", pal.slate) { onHunterClicked() })
+        col.addView(bigButton("✨  Créer une partie", pal.red) { onCreateClicked() })
+        col.addView(bigButton("🚪  Rejoindre une partie", pal.slate) { onJoinClicked() })
         homeBatteryBtn = bigButton("🔋  Autoriser le fonctionnement en arrière-plan", pal.orange) { askIgnoreBattery() }
         col.addView(homeBatteryBtn)
         col.addView(label(
-            "Une cible crée la partie et choisit les règles. D'autres cibles et les chasseurs " +
-                "la rejoignent avec le même code, avant ou pendant la partie.\n\n" +
+            "Une personne crée la partie et choisit les règles (mode classique ou zombie). " +
+                "Les autres la rejoignent avec le même code. Dans le salon, chacun choisit son rôle, " +
+                "puis l'organisateur lance la partie. On peut aussi rejoindre une partie déjà commencée.\n\n" +
                 "Le téléphone peut être verrouillé : l'appli continue de tourner (une notification " +
                 "reste affichée). Si votre téléphone coupe quand même l'appli, mettez la batterie " +
                 "de l'appli sur « Aucune restriction » dans ses réglages.",
@@ -324,26 +329,48 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun onCreateClicked() {
         if (!saveIdentity()) return
-        withPermissions(required = true) { openRules() }
+        withPermissions(required = false) { openLobby(host = true) }
     }
 
-    private fun onJoinTargetClicked() {
+    private fun onJoinClicked() {
         if (!saveIdentity()) return
-        withPermissions(required = true) { startRole(Store.ROLE_TARGET) }
+        withPermissions(required = false) { openLobby(host = false) }
     }
 
-    private fun onHunterClicked() {
-        if (!saveIdentity()) return
-        withPermissions(required = false) { startRole(Store.ROLE_HUNTER) }
-    }
-
-    private fun startRole(role: String) {
-        store.resetGame(role)
+    /** Entre dans le salon : on y choisit son rôle en attendant le lancement. */
+    @SuppressLint("MissingPermission")
+    private fun openLobby(host: Boolean) {
+        store.resetGame(Store.ROLE_LOBBY)
+        store.wantRole = if (host && hasLoc()) Store.ROLE_TARGET else Store.ROLE_HUNTER
         resetMap()
+        zoneCenter = null
+        if (host) {
+            val lm = getSystemService(LocationManager::class.java)
+            listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+                .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+                .maxByOrNull { it.time }
+                ?.let { zoneCenter = GeoPoint(it.latitude, it.longitude) }
+            if (rulesMyLoc == null && hasLoc()) {
+                rulesMyLoc = MyLocationNewOverlay(GpsMyLocationProvider(this), rulesMap).also { ov ->
+                    ov.enableMyLocation()
+                    ov.runOnFirstFix {
+                        runOnUiThread {
+                            if (zoneCenter == null) ov.myLocation?.let {
+                                zoneCenter = GeoPoint(it)
+                                updateDraft()
+                                drawRulesZone(fit = true)
+                            }
+                        }
+                    }
+                    rulesMap.overlays.add(ov)
+                }
+            }
+            store.game = buildDraft(UUID.randomUUID().toString().take(8), System.currentTimeMillis())
+            store.gamePublished = false
+            drawRulesZone(fit = true)
+        }
         startForegroundService(Intent(this, GameService::class.java))
-        setupMyLoc()
         refresh()
-        maybeAskBattery()
     }
 
     // ---------------- invitation / QR ----------------
@@ -434,118 +461,286 @@ class MainActivity : Activity(), SensorEventListener {
         return box
     }
 
+    /** Libellé qui suit le mode de jeu (cible/survivant, chasseur/zombie). */
+    private fun termLabel(view: View, f: (Terms) -> String): View {
+        val tv = (view as? TextView) ?: ((view as LinearLayout).getChildAt(0) as TextView)
+        termLabels += tv to f
+        return view
+    }
+
+    private fun roleButton(onClick: () -> Unit) = Button(this).apply {
+        isAllCaps = false
+        textSize = 16f
+        stateListAnimator = null
+        setOnClickListener { onClick() }
+        layoutParams = LinearLayout.LayoutParams(0, dp(56), 1f).apply { setMargins(dp(3), 0, dp(3), 0) }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun buildRules(): View {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(24))
         }
-        col.addView(title("Règles de la partie"))
+        lobbyTitle = title("Salon")
+        col.addView(lobbyTitle)
         lobbyText = textView("", 14f, pal.text).apply {
             background = card(pal)
             setPadding(dp(14), dp(10), dp(14), dp(10))
-            setOnClickListener { showInvite() }
+            setLineSpacing(0f, 1.2f)
         }
         col.addView(lobbyText, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
-        col.addView(choiceRow("Position envoyée toutes les",
-            listOf("2 min" to 2, "5 min" to 5, "10 min" to 10), { store.ruleInterval }, { store.ruleInterval = it }))
-        col.addView(choiceRow("Avance des cibles avant la 1re position",
-            listOf("Aucune" to 0, "5 min" to 5, "10 min" to 10, "15 min" to 15), { store.ruleHead }, { store.ruleHead = it }))
-        col.addView(choiceRow("Durée de la partie",
+
+        // choix du rôle
+        val roleCard = cardBox()
+        roleCard.addView(label("Votre rôle", top = 2))
+        roleTargetBtn = roleButton { chooseRole(Store.ROLE_TARGET) }
+        roleHunterBtn = roleButton { chooseRole(Store.ROLE_HUNTER) }
+        roleCard.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(roleTargetBtn)
+            addView(roleHunterBtn)
+        })
+        col.addView(roleCard)
+
+        // joueurs présents
+        val pCard = cardBox()
+        pCard.addView(label("Joueurs dans le salon", top = 2))
+        playersText = textView("", 15f, pal.text).apply { setLineSpacing(0f, 1.25f) }
+        pCard.addView(playersText)
+        pCard.addView(smallButton("📤 Inviter des joueurs", pal.slate) { showInvite() }.apply {
+            layoutParams = LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(8) }
+        })
+        col.addView(pCard)
+
+        // règles : modifiables par l'organisateur, résumées pour les autres
+        rulesSummary = textView("", 14f, pal.text).apply {
+            background = card(pal)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setLineSpacing(0f, 1.2f)
+        }
+        col.addView(rulesSummary, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+
+        hostRules = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        hostRules.addView(label("Règles de la partie", 18f, top = 18, color = pal.text).apply { setTypeface(null, Typeface.BOLD) })
+        val upd = { updateDraft() }
+        hostRules.addView(choiceRow("Mode de jeu",
+            listOf("🎯 Classique" to 0, "🧟 Zombie" to 1), { if (store.ruleZombie) 1 else 0 },
+            { store.ruleZombie = it == 1 }, upd))
+        hostRules.addView(termLabel(label("", 12f, top = 4)) {
+            if (it.zombie) "Les survivants mordus deviennent zombies. Les zombies gagnent s'ils mordent tout le monde, les survivants s'ils tiennent jusqu'à la fin."
+            else "Les chasseurs doivent attraper toutes les cibles avant la fin."
+        })
+        hostRules.addView(choiceRow("Position envoyée toutes les",
+            listOf("2 min" to 2, "5 min" to 5, "10 min" to 10), { store.ruleInterval }, { store.ruleInterval = it }, upd))
+        hostRules.addView(termLabel(choiceRow("",
+            listOf("Aucune" to 0, "5 min" to 5, "10 min" to 10, "15 min" to 15), { store.ruleHead }, { store.ruleHead = it }, upd)) {
+            "Avance des ${it.targets} avant la 1re position"
+        })
+        hostRules.addView(choiceRow("Durée de la partie",
             listOf("Illimitée" to 0, "30 min" to 30, "1 h" to 60, "2 h" to 120, "3 h" to 180),
-            { store.ruleDuration }, { store.ruleDuration = it }))
-        col.addView(choiceRow("Précision de la position envoyée",
-            listOf("Exacte" to 0, "±100 m" to 100, "±300 m" to 300), { store.ruleFuzz }, { store.ruleFuzz = it }))
-        col.addView(choiceRow("Pouvoirs de chaque cible (brouiller / sauter un envoi)",
-            listOf("Aucun" to 0, "1 de chaque" to 1, "2 de chaque" to 2), { store.rulePowers }, { store.rulePowers = it }))
-        col.addView(choiceRow("Zone de jeu (rayon)",
+            { store.ruleDuration }, { store.ruleDuration = it }, upd))
+        hostRules.addView(choiceRow("Précision de la position envoyée",
+            listOf("Exacte" to 0, "±100 m" to 100, "±300 m" to 300), { store.ruleFuzz }, { store.ruleFuzz = it }, upd))
+        hostRules.addView(termLabel(choiceRow("",
+            listOf("Aucun" to 0, "1 de chaque" to 1, "2 de chaque" to 2), { store.rulePowers }, { store.rulePowers = it }, upd)) {
+            "Pouvoirs de chaque ${it.target} (brouiller / sauter un envoi)"
+        })
+        hostRules.addView(choiceRow("Zone de jeu (rayon)",
             listOf("Aucune" to 0, "500 m" to 500, "1 km" to 1000, "2 km" to 2000, "5 km" to 5000),
-            { store.ruleZone }, { store.ruleZone = it }, { drawRulesZone(fit = true) }))
-        col.addView(label("Touchez la carte pour placer le centre de la zone (par défaut : votre position).", 12f, top = 6))
+            { store.ruleZone }, { store.ruleZone = it }, { updateDraft(); drawRulesZone(fit = true) }))
+        hostRules.addView(label("Touchez la carte pour placer le centre de la zone (par défaut : votre position).", 12f, top = 6))
 
         rulesMap = MapUi.newMap(this, store.mapStyle, pal.dark)
         rulesMap.overlays.add(MapEventsOverlay(object : MapEventsReceiver {
             override fun singleTapConfirmedHelper(p: GeoPoint): Boolean {
                 zoneCenter = p
+                updateDraft()
                 drawRulesZone(fit = false)
                 return true
             }
             override fun longPressHelper(p: GeoPoint) = false
         }))
         rulesMap.setOnTouchListener { v, _ -> v.parent.requestDisallowInterceptTouchEvent(true); false }
-        col.addView(rulesMap, LinearLayout.LayoutParams(-1, dp(300)).apply { topMargin = dp(4) })
+        hostRules.addView(rulesMap, LinearLayout.LayoutParams(-1, dp(300)).apply { topMargin = dp(4) })
+        col.addView(hostRules)
 
-        col.addView(Switch(this).apply {
-            text = "Mode économie de batterie (position parfois moins précise)"
+        col.addView(termLabel(Switch(this).apply {
             setTextColor(pal.text)
             isChecked = store.eco
             setPadding(0, dp(16), 0, 0)
             setOnCheckedChangeListener { _, c -> store.eco = c }
-        })
-        col.addView(bigButton("Démarrer la partie", pal.red) { startGame() })
-        col.addView(bigButton("Annuler", pal.grey) { closeRules() })
+        }) { "Mode économie de batterie si je suis ${it.target} (position parfois moins précise)" })
+        launchBtn = bigButton("🚀  Lancer la partie", pal.red) { onLaunchClicked() }
+        col.addView(launchBtn)
+        leaveBtn = bigButton("Quitter le salon", pal.grey) { leaveLobby() }
+        col.addView(leaveBtn)
         return ScrollView(this).apply { addView(col) }
     }
 
-    @SuppressLint("MissingPermission")
-    private fun openRules() {
-        showingRules = true
-        zoneCenter = null
-        val lm = getSystemService(LocationManager::class.java)
-        listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-            .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
-            .maxByOrNull { it.time }
-            ?.let { zoneCenter = GeoPoint(it.latitude, it.longitude) }
-        if (rulesMyLoc == null && hasLoc()) {
-            rulesMyLoc = MyLocationNewOverlay(GpsMyLocationProvider(this), rulesMap).also { ov ->
-                ov.enableMyLocation()
-                ov.runOnFirstFix {
-                    runOnUiThread {
-                        if (zoneCenter == null) ov.myLocation?.let { zoneCenter = GeoPoint(it); drawRulesZone(fit = true) }
-                    }
-                }
-                rulesMap.overlays.add(ov)
+    /** La partie que prépare l'organisateur, avec les règles choisies. */
+    private fun buildDraft(id: String, created: Long): Game {
+        val r = store.ruleZone
+        val c = zoneCenter
+        return Game(
+            id = id,
+            start = 0,
+            durationMin = store.ruleDuration,
+            intervalMin = store.ruleInterval,
+            fuzzM = store.ruleFuzz,
+            bonus = 0,
+            zone = if (r > 0 && c != null) Zone(c.latitude, c.longitude, r) else null,
+            hostId = store.deviceId,
+            hostName = store.name,
+            headStartMin = store.ruleHead,
+            powers = store.rulePowers,
+            created = created,
+            mode = if (store.ruleZombie) Game.MODE_ZOMBIE else Game.MODE_CLASSIC,
+        )
+    }
+
+    /** Règles modifiées : le brouillon est republié aux joueurs du salon. */
+    private fun updateDraft() {
+        val g = store.game ?: return
+        if (store.role != Store.ROLE_LOBBY || !store.isHost || g.started) return
+        store.game = buildDraft(g.id, g.created)
+        store.gamePublished = false
+        refresh()
+    }
+
+    private fun chooseRole(role: String) {
+        if (role == Store.ROLE_TARGET && !hasLoc()) {
+            withPermissions(required = true) {
+                store.wantRole = role
+                startForegroundService(Intent(this, GameService::class.java)) // avec la localisation, cette fois
+                refresh()
+            }
+            return
+        }
+        store.wantRole = role
+        refresh()
+    }
+
+    /** Joueurs présents dans le salon de cette partie (hors moi). */
+    private fun lobbyPlayers(g: Game): List<Player> {
+        val now = System.currentTimeMillis()
+        return store.players.values.filter { it.game == g.id && it.id != store.deviceId && now - it.t < 3 * 60_000 }
+    }
+
+    private fun refreshLobby() {
+        val g = store.game
+        val tm = Terms.of(g)
+        val host = store.isHost
+        val me = store.deviceId
+        termLabels.forEach { (tv, f) -> tv.text = f(tm) }
+
+        lobbyTitle.text = if (g?.zombie == true) "🧟 Salon · mode zombie" else "🎯 Salon"
+        val sb = SpannableStringBuilder()
+        sb.append("Partie ").colored(store.code, pal.red)
+        when {
+            g == null -> sb.append("\n⏳ En attente de l'organisateur… Il doit créer la partie avec ce même code.")
+            host -> sb.append("\nVous organisez la partie. Choisissez les règles, attendez les joueurs, puis lancez-la.")
+            g.started -> sb.append("\n").colored("▶ La partie a déjà commencé", pal.orange)
+                .append(" (lancée par ${g.hostName} à ${Notifs.hhmm(g.start)}). Choisissez votre rôle et rejoignez-la.")
+            else -> sb.append("\n⏳ ${g.hostName} prépare la partie. Choisissez votre rôle en attendant le lancement.")
+        }
+        lobbyText.text = sb
+
+        val want = store.wantRole
+        listOf(roleTargetBtn to Store.ROLE_TARGET, roleHunterBtn to Store.ROLE_HUNTER).forEach { (b, r) ->
+            val sel = want == r
+            b.text = "${tm.roleIcon(r)} ${tm.role(r).replaceFirstChar { it.uppercase() }}"
+            b.background = rounded(if (sel) (if (r == Store.ROLE_TARGET) pal.red else pal.slate) else pal.chip, 14)
+            b.setTextColor(if (sel) Color.WHITE else pal.text)
+            b.setTypeface(null, if (sel) Typeface.BOLD else Typeface.NORMAL)
+        }
+
+        // joueurs : moi + ceux qui ont rejoint ce salon
+        val ps = buildList {
+            add(Player(me, store.name, store.emoji, want, System.currentTimeMillis(), g?.id ?: ""))
+            if (g != null) addAll(if (g.started) g.roster.filter { it.id != me } + lobbyPlayers(g).filter { p -> g.roster.none { it.id == p.id } } else lobbyPlayers(g))
+        }
+        val pb = SpannableStringBuilder()
+        for (r in listOf(Store.ROLE_TARGET, Store.ROLE_HUNTER)) {
+            val list = ps.filter { it.role == r }
+            if (pb.isNotEmpty()) pb.append("\n")
+            pb.colored("${tm.roleIcon(r)} ${(if (r == Store.ROLE_TARGET) tm.targets else tm.hunters).replaceFirstChar { it.uppercase() }} (${list.size})", pal.sub)
+            if (list.isEmpty()) pb.append("\n   personne pour l'instant")
+            list.forEach { p ->
+                pb.append("\n   ${p.emoji} ${p.name}")
+                if (p.id == me) pb.append(" (vous)")
+                if (g != null && p.id == g.hostId) pb.append(" 👑")
             }
         }
-        lobbyText.text = "👥 Recherche des joueurs connectés…"
-        drawRulesZone(fit = true)
-        startLobby()
-        refresh()
+        playersText.text = pb
+
+        hostRules.visibility = if (host && g?.started != true) View.VISIBLE else View.GONE
+        rulesSummary.visibility = if (g != null && !host) View.VISIBLE else View.GONE
+        if (g != null && !host) rulesSummary.text = rulesText(g)
+        launchBtn.visibility = if (g != null && (host || g.started)) View.VISIBLE else View.GONE
+        launchBtn.text = if (host) "🚀  Lancer la partie" else "▶  Rejoindre la partie"
+        leaveBtn.text = if (host) "Annuler la partie" else "Quitter le salon"
     }
 
-    private fun closeRules() {
-        showingRules = false
-        lobbyRunning = false
-        refresh()
+    private fun onLaunchClicked() {
+        val g = store.game ?: return
+        val want = store.wantRole
+        if (want == Store.ROLE_TARGET && !hasLoc()) return chooseRole(Store.ROLE_TARGET)
+        if (!store.isHost) {
+            // partie déjà commencée : on la rejoint avec le rôle choisi
+            if (!g.started) return
+            store.enter(want, g)
+            startGameScreen()
+            return
+        }
+        if (store.ruleZone > 0 && zoneCenter == null) return toast("Touchez la carte pour placer la zone de jeu")
+        val tm = Terms.of(g)
+        val roster = lobbyPlayers(g).map { it.copy(game = g.id) } +
+            Player(store.deviceId, store.name, store.emoji, want, System.currentTimeMillis(), g.id)
+        val nT = roster.count { it.role == Store.ROLE_TARGET }
+        val nH = roster.size - nT
+        if (nT == 0) return toast("Il faut au moins un·e ${tm.target}")
+        fun go() {
+            val started = buildDraft(g.id, g.created).copy(start = System.currentTimeMillis(), roster = roster)
+            store.game = started
+            store.gamePublished = false
+            store.enter(want, started)
+            startGameScreen()
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Lancer la partie ?")
+            .setMessage(
+                "$nT ${if (nT > 1) tm.targets else tm.target} et $nH ${if (nH > 1) tm.hunters else tm.hunter}." +
+                    (if (nH == 0) "\n\nAucun ${tm.hunter} pour l'instant : ils pourront rejoindre la partie en cours." else "") +
+                    "\n\nLes retardataires pourront rejoindre la partie une fois lancée."
+            )
+            .setPositiveButton("Lancer") { _, _ -> go() }
+            .setNegativeButton("Annuler", null)
+            .show()
     }
 
-    /** Pendant le choix des règles : qui a déjà rejoint avec ce code ? */
-    private fun startLobby() {
-        if (lobbyRunning) return
-        lobbyRunning = true
-        val code = store.code
-        val me = store.deviceId
-        Thread {
-            while (lobbyRunning) {
-                val players = linkedMapOf<String, Player>()
-                runCatching {
-                    Relay.poll(code, "15m").forEach { (_, o) ->
-                        if (o.optString("type") == "hello" && o.optString("from") != me) {
-                            val p = Player.fromJson(o)
-                            players[p.id] = p
-                        }
-                    }
-                }
-                runOnUiThread {
-                    if (lobbyRunning) lobbyText.text = if (players.isEmpty())
-                        "👥 Personne n'a encore rejoint « $code ».\n📤 Touchez ici pour inviter des joueurs."
-                    else "👥 Déjà connectés :\n" + players.values.joinToString("\n") {
-                        "${it.emoji} ${it.name} (${if (it.role == Store.ROLE_TARGET) "cible" else "chasseur"})"
-                    } + "\n📤 Touchez ici pour en inviter d'autres."
-                }
-                try { Thread.sleep(10_000) } catch (_: InterruptedException) { break }
+    private fun startGameScreen() {
+        rulesMyLoc?.disableMyLocation()
+        resetMap()
+        startForegroundService(Intent(this, GameService::class.java)) // repart avec le bon type (localisation)
+        setupMyLoc()
+        refresh()
+        maybeAskBattery()
+    }
+
+    private fun leaveLobby() {
+        val g = store.game
+        val host = store.isHost && g != null
+        AlertDialog.Builder(this)
+            .setMessage(if (host) "Annuler la partie ? Les joueurs du salon seront prévenus." else "Quitter le salon ?")
+            .setPositiveButton(if (host) "Annuler la partie" else "Quitter") { _, _ ->
+                val msg = if (host) End(g!!.id, "stopped", store.name, System.currentTimeMillis()).toJson()
+                else JSONObject().put("type", "bye").put("game", g?.id ?: "")
+                publish(msg) { }
+                backHome()
             }
-        }.start()
+            .setNegativeButton("Rester", null)
+            .show()
     }
 
     private fun drawRulesZone(fit: Boolean) {
@@ -562,38 +757,6 @@ class MainActivity : Activity(), SensorEventListener {
             rulesMap.controller.setCenter(c)
         }
         rulesMap.invalidate()
-    }
-
-    private fun startGame() {
-        val r = store.ruleZone
-        val c = zoneCenter
-        if (r > 0 && c == null) return toast("Touchez la carte pour placer la zone de jeu")
-        val g = Game(
-            id = UUID.randomUUID().toString().take(8),
-            start = System.currentTimeMillis(),
-            durationMin = store.ruleDuration,
-            intervalMin = store.ruleInterval,
-            fuzzM = store.ruleFuzz,
-            bonus = 0,
-            zone = if (r > 0 && c != null) Zone(c.latitude, c.longitude, r) else null,
-            hostId = store.deviceId,
-            hostName = store.name,
-            headStartMin = store.ruleHead,
-            powers = store.rulePowers,
-        )
-        store.resetGame(Store.ROLE_TARGET)
-        store.game = g
-        store.scrambleLeft = g.powers
-        store.skipLeft = g.powers
-        store.updateTarget(store.deviceId, store.name, store.emoji) { it }
-        showingRules = false
-        lobbyRunning = false
-        rulesMyLoc?.disableMyLocation()
-        resetMap()
-        startForegroundService(Intent(this, GameService::class.java))
-        setupMyLoc()
-        refresh()
-        maybeAskBattery()
     }
 
     // ---------------- partie ----------------
@@ -631,19 +794,20 @@ class MainActivity : Activity(), SensorEventListener {
         targetRow1 = hRow(
             smallButton("📍 Moi", pal.blue) { centerOnMe() },
             smallButton("⭕ Zone", pal.orange) { centerOnZone() },
-            smallButton("✋ Attrapé·e", pal.red) { caughtAsTarget() },
+            smallButton("✋ Attrapé·e", pal.red) { caughtAsTarget() }.also { targetCaughtBtn = it },
             menu(),
         )
         scrambleBtn = smallButton("🌫 Brouiller", pal.slate) { useScramble() }
         skipBtn = smallButton("🙈 Sauter un envoi", pal.slate) { useSkip() }
         targetRow2 = hRow(scrambleBtn, skipBtn)
         hunterRow1 = hRow(
-            smallButton("🎯 Cible", pal.red) { centerOnTarget(cycle = true) },
+            smallButton("🎯 Cible", pal.red) { centerOnTarget(cycle = true) }.also { targetFocusBtn = it },
             smallButton("📍 Moi", pal.blue) { centerOnMe() },
             smallButton("⭕ Zone", pal.orange) { centerOnZone() },
             menu(),
         )
-        hunterRow2 = hRow(smallButton("✋ Attrapé !", pal.red) { caughtAsHunter() })
+        hunterCaughtBtn = smallButton("✋ Attrapé !", pal.red) { caughtAsHunter() }
+        hunterRow2 = hRow(hunterCaughtBtn)
         listOf(targetRow2, targetRow1, hunterRow2, hunterRow1).forEach {
             it.setBackgroundColor(pal.bg)
             v.addView(it)
@@ -676,8 +840,9 @@ class MainActivity : Activity(), SensorEventListener {
         val targets = store.targets
         val sb = SpannableStringBuilder()
 
+        val tm = Terms.of(g)
         if (role == Store.ROLE_TARGET) {
-            sb.append("🎯 ${store.emoji} ${store.name} · cible · partie ${store.code}")
+            sb.append("${tm.targetIcon} ${store.emoji} ${store.name} · ${tm.target} · partie ${store.code}")
             if (g == null) sb.append("\nEn attente que la partie soit lancée…")
             else {
                 if (now < g.firstPosAt) {
@@ -693,27 +858,43 @@ class MainActivity : Activity(), SensorEventListener {
                 if (store.scramblePending) sb.append("\n🌫 Votre prochaine position sera brouillée")
                 if (store.skipPending) sb.append("\n🙈 Envoi sauté en cours…")
                 timeLeft(g)?.let { sb.append("\n⏱ $it") }
-                val hunters = store.players.values.count { it.role == Store.ROLE_HUNTER && now - it.t < 15 * 60_000 }
+                // les chasseurs, tels qu'ils étaient à mon dernier envoi
+                val seen = store.seenHunters
+                if (store.seenAt > 0) {
+                    sb.append("\n👀 ")
+                    if (seen.isEmpty()) sb.append("Aucun ${tm.hunter} repéré à ${Notifs.hhmm(store.seenAt)}")
+                    else {
+                        sb.append("${seen.size} ${if (seen.size > 1) tm.hunters else tm.hunter} vu${if (seen.size > 1) "s" else ""} à ${Notifs.hhmm(store.seenAt)}")
+                        val mine = targets[store.deviceId]?.last
+                        if (mine != null) seen.values.minOfOrNull { distanceM(mine.lat, mine.lon, it.lat, it.lon) }?.let {
+                            sb.append(" · le plus proche à ").colored(Notifs.km(it), light(if (it < 300) pal.red else pal.orange))
+                        }
+                    }
+                } else if (now >= g.firstPosAt) sb.append("\n👀 Vous verrez les ${tm.hunters} à chaque envoi de votre position")
                 val others = targets.values.count { it.id != store.deviceId && !it.caught }
-                sb.append("\n👥 $hunters chasseur${if (hunters > 1) "s" else ""}")
-                if (others > 0) sb.append(" · $others autre${if (others > 1) "s" else ""} cible${if (others > 1) "s" else ""}")
+                if (others > 0) sb.append("\n👥 $others autre${if (others > 1) "s" else ""} ${if (others > 1) tm.targets else tm.target} en jeu")
                 if (targets[store.deviceId]?.last?.outOfZone == true)
-                    sb.append("\n").colored("⚠ VOUS ÊTES HORS ZONE ! Les chasseurs le savent.", light(pal.orange))
+                    sb.append("\n").colored("⚠ VOUS ÊTES HORS ZONE ! Les ${tm.hunters} le savent.", light(pal.orange))
             }
         } else {
-            sb.append("🔎 ${store.emoji} ${store.name} · partie ${store.code}")
-            if (g == null) sb.append("\nEn attente qu'une cible lance la partie…")
+            sb.append("${tm.hunterIcon} ${store.emoji} ${store.name} · ${tm.hunter} · partie ${store.code}")
+            if (g == null) sb.append("\nEn attente du lancement de la partie…")
             else {
                 if (now < g.firstPosAt) {
-                    sb.append("\n⏳ Les cibles ont de l'avance : 1re position dans ")
+                    sb.append("\n⏳ Les ${tm.targets} ont de l'avance : 1re position dans ")
                         .colored(mmss(g.firstPosAt - now), light(pal.orange))
                 }
-                if (targets.isEmpty()) sb.append("\n🎯 Aucune cible encore connectée")
+                if (targets.isEmpty()) sb.append("\n${tm.targetIcon} Aucun·e ${tm.target} encore connecté·e")
+                if (tm.zombie) {
+                    val alive = targets.values.count { !it.caught }
+                    val bit = targets.values.count { it.caught && !it.caughtBy.isNullOrEmpty() }
+                    sb.append("\n🧍 $alive survivant${if (alive > 1) "s" else ""} · 🧟 $bit mordu${if (bit > 1) "s" else ""}")
+                }
                 for (t in targets.values.sortedBy { it.caught }) {
                     sb.append("\n").colored("${t.emoji} ${t.name}", light(Palette.targetColor(t.id)))
                     val p = t.last
                     when {
-                        t.caught -> sb.append(if (t.caughtBy.isNullOrEmpty()) " · a abandonné" else " · ✋ attrapée par ${t.caughtBy}")
+                        t.caught -> sb.append(if (t.caughtBy.isNullOrEmpty()) " · a abandonné" else " · ${if (tm.zombie) "🧟" else "✋"} ${tm.caught} par ${t.caughtBy}")
                         p == null -> sb.append(" · pas encore de position")
                         else -> {
                             sb.append(" · ${Notifs.hhmm(p.fixTime)} (${Notifs.ago(p.fixTime)}) · ±${p.accuracy.toInt()} m")
@@ -743,6 +924,9 @@ class MainActivity : Activity(), SensorEventListener {
         val isTarget = role == Store.ROLE_TARGET
         targetRow1.visibility = if (isTarget) View.VISIBLE else View.GONE
         targetRow2.visibility = if (isTarget && (g?.powers ?: 0) > 0) View.VISIBLE else View.GONE
+        hunterCaughtBtn.text = tm.caughtBtnHunter
+        targetCaughtBtn.text = tm.caughtBtnTarget
+        targetFocusBtn.text = "${tm.targetIcon} ${tm.target.replaceFirstChar { it.uppercase() }}"
         hunterRow1.visibility = if (!isTarget) View.VISIBLE else View.GONE
         hunterRow2.visibility = hunterRow1.visibility
         scrambleBtn.text = "🌫 Brouiller (${store.scrambleLeft})"
@@ -830,7 +1014,7 @@ class MainActivity : Activity(), SensorEventListener {
         val sig = listOf(
             role, g?.id, g?.zone, store.mapStyle,
             targets.values.joinToString { "${it.id}${it.last?.sent}${it.caught}" },
-            mates.values.joinToString { it.id + it.t }, System.currentTimeMillis() / 60_000,
+            mates.values.joinToString { it.id + it.t }, store.seenAt, System.currentTimeMillis() / 60_000,
         ).joinToString("|")
         if (sig == mapSig) return
         mapSig = sig
@@ -850,6 +1034,17 @@ class MainActivity : Activity(), SensorEventListener {
                 ))
             }
         }
+        if (role == Store.ROLE_TARGET) {
+            // la cible voit les chasseurs tels qu'ils étaient à son dernier envoi
+            val at = store.seenAt
+            store.seenHunters.values.forEach { m ->
+                map.overlays.add(MapUi.dot(
+                    this, map, GeoPoint(m.lat, m.lon), Palette.hunterColor(m.id),
+                    "${m.emoji} ${m.name}", "${m.name} · vu à ${Notifs.hhmm(at)} (${Notifs.ago(at)})",
+                ))
+            }
+        }
+        val tmz = Terms.of(g)
         for (t in visibleTargets) {
             val col = if (t.caught) pal.grey else Palette.targetColor(t.id)
             val hist = t.history
@@ -864,8 +1059,8 @@ class MainActivity : Activity(), SensorEventListener {
             val pt = GeoPoint(p.lat, p.lon)
             if (!t.caught) map.overlays.add(MapUi.accuracyCircle(map, p, col))
             val lbl = when {
-                role == Store.ROLE_TARGET -> "Vue par les chasseurs ${Notifs.hhmm(p.fixTime)}"
-                t.caught -> "${t.emoji} ${t.name} ✋"
+                role == Store.ROLE_TARGET -> "Vue par les ${tmz.hunters} ${Notifs.hhmm(p.fixTime)}"
+                t.caught -> "${t.emoji} ${t.name} ${if (tmz.zombie) "🧟" else "✋"}"
                 else -> "${t.emoji} ${t.name} ${Notifs.hhmm(p.fixTime)}" + if (p.scrambled) " 🌫" else ""
             }
             map.overlays.add(MapUi.dot(this, map, pt, col, lbl, lbl))
@@ -897,7 +1092,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun setupMyLoc() {
-        if (store.role == Store.ROLE_NONE || !hasLoc()) return
+        if (store.role == Store.ROLE_NONE || store.role == Store.ROLE_LOBBY || !hasLoc()) return
         if (myLoc == null) {
             myLoc = MyLocationNewOverlay(GpsMyLocationProvider(this), map).also { ov ->
                 map.overlays.add(ov)
@@ -951,6 +1146,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun showMenu() {
         val isTarget = store.role == Store.ROLE_TARGET
+        val tm = Terms.of(store.game)
         val items = mutableListOf<Pair<String, () -> Unit>>()
         items += "🗺  Fond de carte : ${MapUi.styleLabel(store.mapStyle)}" to { pickMapStyle() }
         items += "💡  Écran toujours allumé : ${if (store.keepScreenOn) "oui" else "non"}" to {
@@ -960,9 +1156,9 @@ class MainActivity : Activity(), SensorEventListener {
         items += "👥  Joueurs" to { showPlayers() }
         if (store.game != null) items += "📋  Règles de la partie" to { showRulesDialog() }
         items += "📤  Inviter des joueurs" to { showInvite() }
-        if (!isTarget) items += "🧭  Ouvrir la cible dans Maps" to { openExternalMaps() }
+        if (!isTarget) items += "🧭  Ouvrir la ${tm.target} dans Maps" to { openExternalMaps() }
         items += when {
-            isTarget && store.isHost -> "🛑  Arrêter la partie (pour tous)" to { stopAsHost() }
+            store.isHost -> "🛑  Arrêter la partie (pour tous)" to { stopAsHost() }
             isTarget -> "🏳  Abandonner" to { quitAsTarget() }
             else -> "🚪  Quitter la partie" to { quitHunter() }
         }
@@ -987,22 +1183,23 @@ class MainActivity : Activity(), SensorEventListener {
         val now = System.currentTimeMillis()
         val targets = store.targets
         val players = store.players.values.filter { now - it.t < 30 * 60_000 || it.id in targets }
+        val tm = Terms.of(store.game)
         val sb = SpannableStringBuilder()
         val ts = targets.values.toList()
-        sb.append("🎯 Cibles\n")
-        if (ts.isEmpty()) sb.append("   aucune pour l'instant\n")
+        sb.append("${tm.targetIcon} ${tm.targets.replaceFirstChar { it.uppercase() }}\n")
+        if (ts.isEmpty()) sb.append("   personne pour l'instant\n")
         ts.forEach { t ->
             sb.append("   ").colored("${t.emoji} ${t.name}", Palette.targetColor(t.id))
             if (t.id == store.deviceId) sb.append(" (vous)")
             sb.append(when {
                 t.caught && t.caughtBy.isNullOrEmpty() -> " · a abandonné"
-                t.caught -> " · attrapée par ${t.caughtBy}"
+                t.caught -> " · ${tm.caught} par ${t.caughtBy}"
                 else -> t.last?.let { " · vue ${Notifs.ago(it.sent)}" } ?: ""
             }).append("\n")
         }
-        val hunters = players.filter { it.role == Store.ROLE_HUNTER }
-        sb.append("\n🔎 Chasseurs\n")
-        if (hunters.isEmpty()) sb.append("   aucun pour l'instant\n")
+        val hunters = players.filter { it.role == Store.ROLE_HUNTER && it.id !in targets }
+        sb.append("\n${tm.hunterIcon} ${tm.hunters.replaceFirstChar { it.uppercase() }}${if (tm.zombie) " de départ" else ""}\n")
+        if (hunters.isEmpty()) sb.append("   personne pour l'instant\n")
         hunters.forEach { h ->
             sb.append("   ").colored("${h.emoji} ${h.name}", Palette.hunterColor(h.id))
             if (h.id == store.deviceId) sb.append(" (vous)")
@@ -1011,18 +1208,25 @@ class MainActivity : Activity(), SensorEventListener {
         AlertDialog.Builder(this).setTitle("Joueurs").setMessage(sb).setPositiveButton("OK", null).show()
     }
 
-    private fun showRulesDialog() {
-        val g = store.game ?: return
-        val msg = buildString {
-            append("Créée par : ${g.hostName} (début à ${Notifs.hhmm(g.start)})\n")
-            append("Position toutes les ${g.intervalMin} min\n")
-            append("Avance des cibles : ${if (g.headStartMin == 0) "aucune" else "${g.headStartMin} min"}\n")
+    private fun rulesText(g: Game): String {
+        val tm = Terms.of(g)
+        return buildString {
+            append("Mode : ${if (g.zombie) "🧟 zombie (les survivants mordus deviennent zombies)" else "🎯 classique"}\n")
+            append("Organisée par : ${g.hostName}")
+            if (g.started) append(" (début à ${Notifs.hhmm(g.start)})")
+            append("\nPosition toutes les ${g.intervalMin} min\n")
+            append("Avance des ${tm.targets} : ${if (g.headStartMin == 0) "aucune" else "${g.headStartMin} min"}\n")
             append("Durée : ${if (g.durationMin == 0) "illimitée" else Notifs.durationText(g.durationMin * 60_000L)}\n")
             append("Précision : ${if (g.fuzzM == 0) "exacte" else "floue (±${g.fuzzM} m)"}\n")
-            append("Pouvoirs de chaque cible : ${if (g.powers == 0) "aucun" else "${g.powers} brouillage(s) et ${g.powers} envoi(s) sauté(s)"}\n")
-            append("Zone : ${g.zone?.let { if (it.radius >= 1000) "rayon ${it.radius / 1000} km" else "rayon ${it.radius} m" } ?: "aucune"}")
+            append("Pouvoirs de chaque ${tm.target} : ${if (g.powers == 0) "aucun" else "${g.powers} brouillage(s) et ${g.powers} envoi(s) sauté(s)"}\n")
+            append("Zone : ${g.zone?.let { if (it.radius >= 1000) "rayon ${it.radius / 1000} km" else "rayon ${it.radius} m" } ?: "aucune"}\n")
+            append("Les ${tm.targets} voient les ${tm.hunters} à chaque envoi de leur position.")
         }
-        AlertDialog.Builder(this).setTitle("Règles de la partie").setMessage(msg).setPositiveButton("OK", null).show()
+    }
+
+    private fun showRulesDialog() {
+        val g = store.game ?: return
+        AlertDialog.Builder(this).setTitle("Règles de la partie").setMessage(rulesText(g)).setPositiveButton("OK", null).show()
     }
 
     private fun openExternalMaps() {
@@ -1047,13 +1251,18 @@ class MainActivity : Activity(), SensorEventListener {
     /** Un chasseur déclare une cible attrapée. */
     private fun caughtAsHunter() {
         val g = store.game ?: return toast("La partie n'a pas encore commencé")
+        val tm = Terms.of(g)
         val ts = store.targets.values.filter { !it.caught }
-        if (ts.isEmpty()) return toast("Aucune cible en jeu")
+        if (ts.isEmpty()) return toast("Aucun·e ${tm.target} en jeu")
         fun confirm(t: TargetState) {
             AlertDialog.Builder(this)
-                .setTitle("${t.emoji} ${t.name} est attrapée ?")
-                .setMessage(if (ts.size > 1) "Elle sort de la partie, les autres cibles continuent." else "C'était la dernière cible : la partie s'arrête.")
-                .setPositiveButton("Oui, attrapée !") { _, _ ->
+                .setTitle("${t.emoji} ${t.name} ${if (tm.zombie) "est mordu·e" else "est attrapé·e"} ?")
+                .setMessage(when {
+                    ts.size == 1 -> "C'était ${if (tm.zombie) "le dernier survivant" else "la dernière cible"} : la partie s'arrête."
+                    tm.zombie -> "${t.name} devient un zombie et chasse avec vous."
+                    else -> "${t.name} sort de la partie, les autres cibles continuent."
+                })
+                .setPositiveButton(if (tm.zombie) "Oui, mordu·e !" else "Oui, attrapé·e !") { _, _ ->
                     publish(caughtMsg(g, t, store.name)) { ok ->
                         toast(if (ok) "Bravo ! Tout le monde est prévenu." else "Échec de l'envoi (réseau ?)")
                     }
@@ -1063,7 +1272,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         if (ts.size == 1) confirm(ts[0])
         else AlertDialog.Builder(this)
-            .setTitle("Quelle cible est attrapée ?")
+            .setTitle(if (tm.zombie) "Qui avez-vous mordu ?" else "Quelle cible est attrapée ?")
             .setItems(ts.map { "${it.emoji} ${it.name}" }.toTypedArray()) { _, i -> confirm(ts[i]) }
             .show()
     }
@@ -1071,14 +1280,35 @@ class MainActivity : Activity(), SensorEventListener {
     /** La cible déclare elle-même qu'elle a été attrapée. */
     private fun caughtAsTarget() {
         val g = store.game ?: return toast("La partie n'a pas encore commencé")
+        val tm = Terms.of(g)
         val me = store.targets[store.deviceId] ?: TargetState(store.deviceId, store.name, store.emoji)
-        val hunters = store.players.values.filter { it.role == Store.ROLE_HUNTER }.map { it.name }.distinct()
+        val hunters = (g.roster.filter { it.role == Store.ROLE_HUNTER }.map { it.name } +
+            store.players.values.filter { it.role == Store.ROLE_HUNTER }.map { it.name } +
+            store.targets.values.filter { it.caught && !it.caughtBy.isNullOrEmpty() && it.id != store.deviceId }.map { it.name })
+            .filter { it != store.name }.distinct()
         val choices = (hunters + "Je ne sais pas").toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("Qui vous a attrapé·e ?")
+            .setTitle(if (tm.zombie) "Qui vous a mordu·e ?" else "Qui vous a attrapé·e ?")
             .setItems(choices) { _, i ->
-                val by = if (i == choices.lastIndex) "un chasseur" else choices[i]
-                endMyGame(caughtMsg(g, me, by), End(g.id, "caught", by, System.currentTimeMillis()))
+                val by = if (i == choices.lastIndex) "un ${tm.hunter}" else choices[i]
+                val msg = caughtMsg(g, me, by)
+                if (!g.zombie) {
+                    endMyGame(msg, End(g.id, "caught", by, System.currentTimeMillis()))
+                    return@setItems
+                }
+                // mode zombie : on devient zombie et la partie continue
+                publish(msg) { ok -> if (!ok) toast("Réseau indisponible : les autres n'ont peut-être pas été prévenus") }
+                store.updateTarget(store.deviceId, store.name, store.emoji) {
+                    it.copy(caughtBy = by, caughtAt = System.currentTimeMillis())
+                }
+                store.scramblePending = false
+                store.skipPending = false
+                store.role = Store.ROLE_HUNTER
+                resetMap()
+                ensureService()
+                setupMyLoc()
+                toast("🧟 Vous êtes maintenant un zombie !")
+                refresh()
             }
             .show()
     }
@@ -1138,7 +1368,7 @@ class MainActivity : Activity(), SensorEventListener {
         if (store.scrambleLeft <= 0) return toast("Plus de brouillage disponible")
         AlertDialog.Builder(this)
             .setTitle("🌫 Brouiller votre prochaine position ?")
-            .setMessage("Elle sera envoyée avec une imprécision d'environ ${GameService.SCRAMBLE_M / 1000} km. Les chasseurs verront qu'elle est brouillée.")
+            .setMessage("Elle sera envoyée avec une imprécision d'environ ${GameService.SCRAMBLE_M / 1000} km. Les ${Terms.of(store.game).hunters} verront qu'elle est brouillée.")
             .setPositiveButton("Brouiller") { _, _ ->
                 store.scrambleLeft = store.scrambleLeft - 1
                 store.scramblePending = true
@@ -1154,7 +1384,7 @@ class MainActivity : Activity(), SensorEventListener {
         if (store.skipLeft <= 0) return toast("Plus d'envoi sauté disponible")
         AlertDialog.Builder(this)
             .setTitle("🙈 Sauter votre prochain envoi ?")
-            .setMessage("Votre prochaine position arrivera ${g.intervalMin} min plus tard que prévu. Les chasseurs sont prévenus que vous avez utilisé ce pouvoir.")
+            .setMessage("Votre prochaine position arrivera ${g.intervalMin} min plus tard que prévu. Les ${Terms.of(g).hunters} sont prévenus que vous avez utilisé ce pouvoir.")
             .setPositiveButton("Sauter") { _, _ ->
                 store.skipLeft = store.skipLeft - 1
                 store.skipPending = true
@@ -1201,25 +1431,45 @@ class MainActivity : Activity(), SensorEventListener {
         val g = store.game
         val targets = store.targets
         val isTarget = store.role == Store.ROLE_TARGET
+        val tm = Terms.of(g)
         endTitle.text = when {
             e.reason == "quit" -> "🏳 Vous avez abandonné"
             e.reason == "caught" && isTarget -> "✋ Vous avez été attrapé·e !"
+            e.reason == "caught" && tm.zombie -> "🧟 Victoire des zombies !"
             e.reason == "caught" -> "🎉 Toutes les cibles attrapées !"
+            e.reason == "time" && tm.zombie && targets.values.any { !it.caught } -> "🏆 Les survivants ont gagné !"
             e.reason == "time" -> "⏱ Temps écoulé !"
             else -> "Partie arrêtée"
         }
         val sb = SpannableStringBuilder()
         when {
             e.reason == "caught" && isTarget -> sb.append("Attrapé·e par ${e.by}.")
+            e.reason == "caught" && tm.zombie -> sb.append("Tous les survivants ont été mordus.")
             e.reason == "stopped" -> sb.append("${e.by} a arrêté la partie.")
             e.reason == "time" -> {
                 val survivors = targets.values.filter { !it.caught }
                 if (survivors.isNotEmpty()) sb.append("Survivant·e·s : ${survivors.joinToString { "${it.emoji} ${it.name}" }} 🏆")
             }
         }
+        if (g != null && tm.zombie) {
+            // ordre de contamination et meilleur zombie
+            val bitten = targets.values.filter { it.caught && !it.caughtBy.isNullOrEmpty() }.sortedBy { it.caughtAt }
+            if (bitten.isNotEmpty()) {
+                if (sb.isNotEmpty()) sb.append("\n\n")
+                sb.append("🧟 Contamination\n")
+                bitten.forEach { t ->
+                    sb.append("${Notifs.hhmm(t.caughtAt)}  ")
+                    sb.colored("${t.emoji} ${t.name}", Palette.targetColor(t.id))
+                    sb.append(" mordu·e par ${t.caughtBy}\n")
+                }
+                bitten.groupingBy { it.caughtBy!! }.eachCount().maxByOrNull { it.value }?.let { (who, n) ->
+                    sb.append("🏅 Meilleur zombie : $who ($n morsure${if (n > 1) "s" else ""})")
+                }
+            }
+        }
         if (g != null) {
             if (sb.isNotEmpty()) sb.append("\n\n")
-            sb.append("🎯 Cibles\n")
+            sb.append(if (tm.zombie) "🧍 Survivants de départ\n" else "${tm.targetIcon} ${tm.targets.replaceFirstChar { it.uppercase() }}\n")
             targets.values.forEach { t ->
                 val pts = t.history.map { it.lat to it.lon }
                 val surv = (if (t.caught) t.caughtAt else e.at) - g.start
@@ -1227,13 +1477,13 @@ class MainActivity : Activity(), SensorEventListener {
                 sb.append(" — ${Notifs.km(pathLength(pts))} · ")
                 sb.append(when {
                     t.caught && t.caughtBy.isNullOrEmpty() -> "a abandonné après ${Notifs.durationText(surv)}"
-                    t.caught -> "attrapée par ${t.caughtBy} après ${Notifs.durationText(surv)}"
+                    t.caught -> "${tm.caught} par ${t.caughtBy} après ${Notifs.durationText(surv)}"
                     else -> "a tenu ${Notifs.durationText(surv)}"
                 }).append("\n")
             }
             val hunterTrails = store.trails.filterKeys { it !in targets }
             if (hunterTrails.isNotEmpty()) {
-                sb.append("\n🔎 Chasseurs (distance parcourue)\n")
+                sb.append("\n${tm.hunterIcon} ${tm.hunters.replaceFirstChar { it.uppercase() }} (distance parcourue)\n")
                 hunterTrails.entries.sortedByDescending { pathLength(it.value) }.forEach { (id, pts) ->
                     val p = store.players[id] ?: store.mates[id]?.let { Player(it.id, it.name, it.emoji, Store.ROLE_HUNTER, it.t) }
                     sb.colored("${p?.emoji ?: "🔎"} ${p?.name ?: "?"}", Palette.hunterColor(id))
@@ -1291,8 +1541,8 @@ class MainActivity : Activity(), SensorEventListener {
         val role = store.role
         val screen = when {
             role != Store.ROLE_NONE && store.ended != null -> endView
+            role == Store.ROLE_LOBBY -> rulesView
             role != Store.ROLE_NONE -> gameView
-            showingRules -> rulesView
             else -> homeView
         }
         if (screen !== currentScreen) {
@@ -1311,6 +1561,7 @@ class MainActivity : Activity(), SensorEventListener {
         when (screen) {
             gameView -> refreshGame()
             endView -> refreshEnd()
+            rulesView -> refreshLobby()
         }
     }
 

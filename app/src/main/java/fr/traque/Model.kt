@@ -32,7 +32,13 @@ data class Game(
     val hostName: String,
     val headStartMin: Int,  // avance des cibles avant la 1re position
     val powers: Int,        // nombre de chaque pouvoir par cible
+    val created: Long = start,
+    val mode: String = MODE_CLASSIC,
+    val roster: List<Player> = emptyList(), // rôles figés au lancement
 ) {
+    /** start = 0 : la partie est encore dans le salon d'attente. */
+    val started get() = start > 0
+    val zombie get() = mode == MODE_ZOMBIE
     val intervalMs get() = intervalMin * 60_000L
     val endsAt get() = if (durationMin > 0) start + durationMin * 60_000L else Long.MAX_VALUE
     val firstPosAt get() = start + headStartMin * 60_000L
@@ -41,6 +47,8 @@ data class Game(
         .put("type", "game").put("game", id).put("start", start).put("dur", durationMin)
         .put("int", intervalMin).put("fuzz", fuzzM).put("bonus", bonus)
         .put("host", hostId).put("tname", hostName).put("head", headStartMin).put("pow", powers)
+        .put("created", created).put("mode", mode)
+        .put("roster", JSONArray(roster.map { it.toJson() }))
         .apply { zone?.let { put("zlat", it.lat); put("zlon", it.lon); put("zr", it.radius) } }
 
     companion object {
@@ -50,7 +58,31 @@ data class Game(
             if (o.has("zr")) Zone(o.getDouble("zlat"), o.getDouble("zlon"), o.getInt("zr")) else null,
             o.optString("host", o.optString("from")), o.optString("tname", "La cible"),
             o.optInt("head", 0), o.optInt("pow", 0),
+            o.optLong("created", o.getLong("start")), o.optString("mode", MODE_CLASSIC),
+            (o.optJSONArray("roster") ?: JSONArray()).let { a -> (0 until a.length()).map { Player.fromJson(a.getJSONObject(it)) } },
         )
+
+        const val MODE_CLASSIC = "classic"
+        const val MODE_ZOMBIE = "zombie"
+    }
+}
+
+/** Les mots du jeu, selon le mode (classique ou zombie). */
+class Terms(val zombie: Boolean) {
+    val target = if (zombie) "survivant" else "cible"
+    val targets = if (zombie) "survivants" else "cibles"
+    val hunter = if (zombie) "zombie" else "chasseur"
+    val hunters = if (zombie) "zombies" else "chasseurs"
+    val targetIcon = if (zombie) "🧍" else "🎯"
+    val hunterIcon = if (zombie) "🧟" else "🔎"
+    val caught = if (zombie) "mordu·e" else "attrapé·e"
+    val caughtBtnHunter = if (zombie) "🧟 Mordu !" else "✋ Attrapé !"
+    val caughtBtnTarget = if (zombie) "🧟 Mordu·e" else "✋ Attrapé·e"
+    fun role(r: String) = if (r == Store.ROLE_TARGET) target else hunter
+    fun roleIcon(r: String) = if (r == Store.ROLE_TARGET) targetIcon else hunterIcon
+
+    companion object {
+        fun of(g: Game?) = Terms(g?.zombie == true)
     }
 }
 
@@ -129,14 +161,14 @@ data class Mate(val id: String, val name: String, val emoji: String, val lat: Do
 }
 
 /** Un joueur vu récemment (présence). */
-data class Player(val id: String, val name: String, val emoji: String, val role: String, val t: Long) {
+data class Player(val id: String, val name: String, val emoji: String, val role: String, val t: Long, val game: String = "") {
     fun toJson(): JSONObject = JSONObject()
-        .put("from", id).put("name", name).put("emo", emoji).put("role", role).put("t", t)
+        .put("from", id).put("name", name).put("emo", emoji).put("role", role).put("t", t).put("game", game)
 
     companion object {
         fun fromJson(o: JSONObject) = Player(
             o.getString("from"), o.optString("name", "?"), o.optString("emo", "🙂"),
-            o.optString("role", Store.ROLE_HUNTER), o.optLong("t"),
+            o.optString("role", Store.ROLE_HUNTER), o.optLong("t"), o.optString("game"),
         )
     }
 }

@@ -9,7 +9,7 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         val store = Store(ctx)
-        if (store.role == Store.ROLE_NONE || store.ended != null) return
+        if (store.role == Store.ROLE_NONE || store.role == Store.ROLE_LOBBY || store.ended != null) return
         Notifs.createChannels(ctx)
         if (store.role == Store.ROLE_HUNTER) {
             // le chasseur reprend la réception tout de suite

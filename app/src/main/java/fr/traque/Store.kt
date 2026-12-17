@@ -46,6 +46,10 @@ class Store(ctx: Context) {
     var ruleZone: Int get() = gi("ruleZone", 0); set(v) = pi("ruleZone", v)
     var ruleHead: Int get() = gi("ruleHead", 5); set(v) = pi("ruleHead", v)
     var rulePowers: Int get() = gi("rulePowers", 1); set(v) = pi("rulePowers", v)
+    var ruleZombie: Boolean get() = gb("ruleZombie"); set(v) = pb("ruleZombie", v)
+
+    /** Rôle choisi dans le salon d'attente (cible / chasseur). */
+    var wantRole: String get() = gs("wantRole") ?: ROLE_HUNTER; set(v) = ps("wantRole", v)
 
     // --- partie en cours ---
     var game: Game?
@@ -84,6 +88,12 @@ class Store(ctx: Context) {
     var players: Map<String, Player>
         get() = jsonMap("players") { Player.fromJson(it) }
         set(v) = putJsonMap("players", v) { it.toJson() }
+    /** Ce que la cible a vu des chasseurs lors de son dernier envoi. */
+    var seenHunters: Map<String, Mate>
+        get() = jsonMap("seenHunters") { Mate.fromJson(it) }
+        set(v) = putJsonMap("seenHunters", v) { it.toJson("") }
+    var seenAt: Long get() = gl("seenAt"); set(v) = pl("seenAt", v)
+
     // côté cible
     var lastOk: Long get() = gl("lastOk"); set(v) = pl("lastOk", v)
     var nextSendAt: Long get() = gl("nextSendAt"); set(v) = pl("nextSendAt", v)
@@ -100,6 +110,18 @@ class Store(ctx: Context) {
         prefs.edit().apply { GAME_KEYS.forEach { remove(it) } }.apply()
     }
 
+    /** Entre dans une partie lancée avec le rôle donné (au lancement, en retard ou mordu). */
+    fun enter(newRole: String, g: Game) {
+        role = newRole
+        if (newRole == ROLE_TARGET) {
+            scrambleLeft = g.powers
+            skipLeft = g.powers
+            nextSendAt = 0
+        }
+        for (p in g.roster) if (p.role == ROLE_TARGET) updateTarget(p.id, p.name, p.emoji) { it }
+        if (newRole == ROLE_TARGET) updateTarget(deviceId, name, emoji) { it }
+    }
+
     /** Repart de zéro avec un nouveau rôle. */
     fun resetGame(newRole: String) {
         prefs.edit().apply {
@@ -112,11 +134,12 @@ class Store(ctx: Context) {
 
     companion object {
         const val ROLE_NONE = "none"
+        const val ROLE_LOBBY = "lobby"
         const val ROLE_TARGET = "target"
         const val ROLE_HUNTER = "hunter"
         private val GAME_KEYS = listOf(
             "game", "ended", "gamePublished", "targets", "mates", "trails", "lastOk",
-            "nextSendAt", "scrambleLeft", "skipLeft",
+            "nextSendAt", "seenHunters", "seenAt", "scrambleLeft", "skipLeft",
             "scramblePending", "skipPending",
         )
     }

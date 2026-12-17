@@ -90,6 +90,7 @@ class GameService : Service() {
             return START_NOT_STICKY
         }
         Notifs.cancel(this, Notifs.ID_RESUME)
+        locAllowed = useLoc
         if (role == Store.ROLE_HUNTER && useLoc) startHunterLocation()
         if (worker == null) {
             wakeLock = getSystemService(PowerManager::class.java)
@@ -100,7 +101,15 @@ class GameService : Service() {
         return START_STICKY
     }
 
-    private fun title() = if (store.role == Store.ROLE_TARGET) "Vous êtes une cible" else "Traque en cours"
+    @Volatile private var locAllowed = false
+
+    private fun terms() = Terms.of(store.game)
+
+    private fun title() = when (store.role) {
+        Store.ROLE_LOBBY -> "Salon de la partie"
+        Store.ROLE_TARGET -> "Vous êtes ${if (terms().zombie) "un survivant" else "une cible"}"
+        else -> if (terms().zombie) "Vous êtes un zombie" else "Traque en cours"
+    }
 
     // ---------------- boucle principale ----------------
 
@@ -116,17 +125,49 @@ class GameService : Service() {
                 val now = System.currentTimeMillis()
                 val g = store.game
 
-                if (role == Store.ROLE_TARGET && g != null && store.isHost && !store.gamePublished) {
-                    if (store.send(g.toJson())) store.gamePublished = true
+                // l'organisateur publie la partie ; dans le salon, il la republie de temps en temps
+                if (g != null && store.isHost) {
+                    if (!g.started && now - lastDraftPub > 4 * 60_000) store.gamePublished = false
+                    if (!store.gamePublished && store.send(g.toJson().put("pub", now))) {
+                        store.gamePublished = true
+                        lastDraftPub = now
+                    }
                 }
-                if (helloDue || now - lastHello > 5 * 60_000) sayHello()
+                val sig = helloSig()
+                if (sig != lastHelloSig) helloDue = true
+                val helloEvery = if (role == Store.ROLE_LOBBY) 60_000L else 5 * 60_000L
+                if (helloDue || now - lastHello > helloEvery) sayHello()
 
-                val pollMs = if (role == Store.ROLE_TARGET) 30_000L else 20_000L
+                val pollMs = when (role) {
+                    Store.ROLE_LOBBY -> 10_000L
+                    Store.ROLE_TARGET -> 30_000L
+                    else -> 20_000L
+                }
                 if (now - lastPoll >= pollMs) {
                     lastPoll = now
                     poll()
                 }
                 store.ended?.let { finish(it); return }
+
+                if (role == Store.ROLE_LOBBY) {
+                    // la partie est lancée et on est dans la liste : on prend son rôle
+                    val me = g?.roster?.firstOrNull { it.id == store.deviceId }
+                    if (g != null && g.started && me != null) {
+                        store.enter(me.role, g)
+                        helloDue = true
+                        val t = Terms.of(g)
+                        Notifs.alert(
+                            this, Notifs.Kind.INFO, Notifs.ID_START, "La partie commence !",
+                            if (me.role == Store.ROLE_TARGET) "Vous êtes ${if (t.zombie) "un survivant" else "une cible"}. Sauvez-vous !"
+                            else if (t.zombie) "Vous êtes un zombie. À la chasse !" else "Vous êtes chasseur. Bonne chasse !"
+                        )
+                        continue
+                    }
+                    updateNotification()
+                    Thread.sleep(TICK_MS)
+                    continue
+                }
+                if (role == Store.ROLE_HUNTER && locAllowed && !hunterLocOn) startHunterLocation()
 
                 if (g != null && now >= g.endsAt) {
                     val end = End(g.id, "time", "", g.endsAt)
@@ -150,24 +191,39 @@ class GameService : Service() {
         stopSelf()
     }
 
-    /** Signale sa présence (liste des joueurs). */
+    private var lastDraftPub = 0L
+    private var lastHelloSig = ""
+
+    private fun lobby() = store.role == Store.ROLE_LOBBY
+    private fun helloRole() = if (lobby()) store.wantRole else store.role
+    private fun helloSig() = listOf(helloRole(), store.name, store.emoji, store.game?.id ?: "", lobby()).joinToString("|")
+
+    /** Signale sa présence (liste des joueurs, rôle choisi dans le salon). */
     private fun sayHello() {
         val now = System.currentTimeMillis()
         val g = store.game
-        val o = org.json.JSONObject().put("type", "hello").put("role", store.role)
-            .put("game", g?.id ?: "").put("t", now)
+        val sig = helloSig()
+        val o = org.json.JSONObject().put("type", "hello").put("role", helloRole())
+            .put("game", g?.id ?: "").put("t", now).put("lobby", lobby())
         if (store.send(o, tries = 1)) {
             lastHello = now
             helloDue = false
-        } else lastHello = now - 4 * 60_000 // réessai dans 1 min
+            lastHelloSig = sig
+        } else {
+            lastHello = now - 4 * 60_000 // réessai dans 1 min
+            helloDue = false
+            lastHelloSig = sig
+        }
     }
 
     private fun finish(end: End) {
-        val g = store.game
+        val t = terms()
         val text = when {
             end.reason == "quit" -> null
             end.reason == "caught" && store.role == Store.ROLE_TARGET -> "Vous avez été attrapé·e par ${end.by} !"
+            end.reason == "caught" && t.zombie -> "Tous les survivants ont été mordus : victoire des zombies !"
             end.reason == "caught" -> "Toutes les cibles ont été attrapées !"
+            end.reason == "time" && t.zombie -> "Temps écoulé : les survivants ont gagné !"
             end.reason == "time" -> "Temps écoulé : fin de la partie !"
             else -> "${end.by} a arrêté la partie."
         }
@@ -179,16 +235,21 @@ class GameService : Service() {
     private fun updateNotification() {
         val g = store.game
         val now = System.currentTimeMillis()
+        val tm = terms()
         val text = when {
+            store.role == Store.ROLE_LOBBY ->
+                if (g == null) "En attente de l'organisateur de la partie…"
+                else if (g.started) "La partie a commencé : ouvrez l'appli pour la rejoindre"
+                else "En attente du lancement · vous serez ${if (store.wantRole == Store.ROLE_TARGET) tm.target else tm.hunter}"
             g == null -> "En attente du lancement de la partie…"
-            now < g.firstPosAt -> "Avance des cibles : première position à ${Notifs.hhmm(g.firstPosAt)}"
+            now < g.firstPosAt -> "Avance des ${tm.targets} : première position à ${Notifs.hhmm(g.firstPosAt)}"
             store.role == Store.ROLE_TARGET ->
                 if (store.lastOk > 0) "Dernier envoi à ${Notifs.hhmm(store.lastOk)} · prochain vers ${Notifs.hhmm(store.nextSendAt)}"
                 else "Envoi de votre position…"
             else -> store.targets.values.filter { !it.caught }.joinToString(" · ") { t ->
                 t.last?.let { "${t.name} vue à ${Notifs.hhmm(it.fixTime)}" + if (it.outOfZone) " (HORS ZONE)" else "" }
                     ?: "${t.name} : pas encore de position"
-            }.ifEmpty { "En attente des cibles…" }
+            }.ifEmpty { "En attente des ${tm.targets}…" }
         }
         if (text != lastNotifText) {
             lastNotifText = text
@@ -230,34 +291,29 @@ class GameService : Service() {
 
         if (type == "hello") {
             if (from.isEmpty()) return
-            val p = Player(from, name, emo.ifEmpty { "🙂" }, o.optString("role"), o.optLong("t", now))
+            val p = Player(from, name, emo.ifEmpty { "🙂" }, o.optString("role"), o.optLong("t", now), o.optString("game"))
             store.players = store.players + (from to p)
             val g = store.game
-            if (p.role == Store.ROLE_TARGET && g != null && o.optString("game") == g.id) {
+            if (p.role == Store.ROLE_TARGET && !o.optBoolean("lobby") && g != null && g.started && p.game == g.id) {
                 store.updateTarget(from, name, emo) { it }
             }
             return
         }
+        if (type == "bye") {
+            store.players = store.players - from
+            return
+        }
 
         if (type == "game") {
-            val adopt = role == Store.ROLE_HUNTER || (role == Store.ROLE_TARGET && !store.isHost)
-            if (!adopt) return
+            // seuls les joueurs du salon suivent les annonces ; l'organisateur garde la sienne
+            if (role != Store.ROLE_LOBBY || store.isHost) return
             val gm = Game.fromJson(o)
+            if (gm.started && now > gm.endsAt) return
+            if (!gm.started && now - o.optLong("pub", gm.created) > 10 * 60_000) return // salon abandonné
             val cur = store.game
-            if (cur == null || (gm.start > cur.start && gm.id != cur.id)) {
-                store.clearGameData()
+            if (cur == null || gm.id == cur.id || gm.created > cur.created) {
+                if (cur != null && gm.id != cur.id) store.clearGameData()
                 store.game = gm
-                if (role == Store.ROLE_TARGET) {
-                    store.scrambleLeft = gm.powers
-                    store.skipLeft = gm.powers
-                    store.updateTarget(me, store.name, store.emoji) { it }
-                }
-                helloDue = true
-                if (!catchUp) Notifs.alert(
-                    this, Notifs.Kind.INFO, Notifs.ID_START, "La partie commence !",
-                    if (role == Store.ROLE_TARGET) "Vous êtes une des cibles. Sauvez-vous !"
-                    else "${gm.hostName} a lancé la partie. Bonne chasse !"
-                )
             }
             return
         }
@@ -268,8 +324,12 @@ class GameService : Service() {
         when (type) {
             "end" -> {
                 val end = End.fromJson(o)
-                if (!store.isHost && end.at < store.joinedAt) {
-                    store.clearGameData() // partie déjà finie avant qu'on arrive : on attend la suivante
+                if (role == Store.ROLE_LOBBY || (!store.isHost && end.at < store.joinedAt)) {
+                    // partie annulée ou déjà finie avant qu'on la rejoigne : on attend la suivante
+                    store.clearGameData()
+                    if (role == Store.ROLE_LOBBY && !catchUp && !g.started) Notifs.alert(
+                        this, Notifs.Kind.INFO, Notifs.ID_START, "Partie annulée", "${end.by} a annulé la partie."
+                    )
                 } else {
                     store.ended = end
                 }
@@ -289,11 +349,12 @@ class GameService : Service() {
                         outAlerted = if (p.outOfZone) true else false,
                     )
                 }
+                val tm = Terms.of(g)
                 if (isNew && role == Store.ROLE_HUNTER && !catchUp) {
                     Notifs.cancel(this, Notifs.idFor(Notifs.P_LOST, from))
                     if (outAlert) Notifs.alert(
                         this, Notifs.Kind.URGENT, Notifs.idFor(Notifs.P_OUT, from),
-                        "⚠ $name est sortie de la zone !", "Position de ${Notifs.hhmm(p.fixTime)} en dehors de la zone de jeu."
+                        "⚠ $name est sorti·e de la zone !", "Position de ${Notifs.hhmm(p.fixTime)} en dehors de la zone de jeu."
                     ) else Notifs.alert(
                         this, Notifs.Kind.POSITION, Notifs.idFor(Notifs.P_POSITION, from),
                         "📍 Nouvelle position de $name" + if (p.scrambled) " (brouillée)" else "",
@@ -306,7 +367,7 @@ class GameService : Service() {
                 store.updateTarget(from, name, emo) { it.copy(skippedAt = o.optLong("t", now), lostAlerted = false) }
                 if (role == Store.ROLE_HUNTER && !catchUp) Notifs.alert(
                     this, Notifs.Kind.INFO, Notifs.idFor(Notifs.P_POWER, from),
-                    "🙈 $name a utilisé un pouvoir", "Elle saute son prochain envoi de position."
+                    "🙈 $name a utilisé un pouvoir", "Son prochain envoi de position est sauté."
                 )
             }
             "hpos" -> {
@@ -324,21 +385,48 @@ class GameService : Service() {
                 store.updateTarget(tid, o.optString("tname"), o.optString("temo")) {
                     if (it.caught) it else it.copy(caughtBy = if (quit) "" else by, caughtAt = at)
                 }
+                val tm = Terms.of(g)
+                var r = role
                 if (tid == me && role == Store.ROLE_TARGET) {
-                    store.ended = End(g.id, if (quit) "quit" else "caught", by, at)
-                    return
-                }
-                val tname = store.targets[tid]?.name ?: "Une cible"
-                if (role == Store.ROLE_HUNTER && !catchUp) Notifs.alert(
-                    this, Notifs.Kind.URGENT, Notifs.idFor(Notifs.P_CAUGHT, tid),
-                    if (quit) "$tname a abandonné" else "✋ $tname attrapée par $by !",
-                    store.targets.values.count { !it.caught }.let { n ->
-                        if (n == 0) "Plus aucune cible en jeu." else "Encore $n cible${if (n > 1) "s" else ""} en jeu."
+                    if (!g.zombie || quit) {
+                        store.ended = End(g.id, if (quit) "quit" else "caught", by, at)
+                        return
                     }
-                )
+                    // mode zombie : le survivant mordu devient zombie
+                    store.role = Store.ROLE_HUNTER
+                    r = Store.ROLE_HUNTER
+                    store.scramblePending = false
+                    store.skipPending = false
+                    helloDue = true
+                    if (locAllowed) startHunterLocation()
+                    Notifs.alert(
+                        this, Notifs.Kind.URGENT, Notifs.idFor(Notifs.P_CAUGHT, tid),
+                        "🧟 Vous avez été mordu·e par $by", "Vous êtes maintenant un zombie : à vous de chasser les survivants !"
+                    )
+                } else if (r == Store.ROLE_HUNTER && !catchUp && !mine) {
+                    val tname = store.targets[tid]?.name ?: "Une ${tm.target}"
+                    Notifs.alert(
+                        this, Notifs.Kind.URGENT, Notifs.idFor(Notifs.P_CAUGHT, tid),
+                        when {
+                            quit -> "$tname a abandonné"
+                            tm.zombie -> "🧟 $tname a été mordu·e par $by !"
+                            else -> "✋ $tname attrapé·e par $by !"
+                        },
+                        store.targets.values.count { !it.caught }.let { n ->
+                            if (n == 0) "Plus aucun·e ${tm.target} en jeu."
+                            else "Encore $n ${if (n > 1) tm.targets else tm.target} en jeu."
+                        }
+                    )
+                } else if (r == Store.ROLE_TARGET && tm.zombie && !quit && !catchUp) {
+                    val tname = store.targets[tid]?.name ?: "Un survivant"
+                    Notifs.alert(
+                        this, Notifs.Kind.URGENT, Notifs.idFor(Notifs.P_CAUGHT, tid),
+                        "🧟 $tname a été mordu·e !", "Un zombie de plus… Restez sur vos gardes."
+                    )
+                }
                 // toutes les cibles attrapées : fin de partie pour les chasseurs
                 val all = store.targets.values
-                if (role == Store.ROLE_HUNTER && all.isNotEmpty() && all.all { it.caught }) {
+                if (r == Store.ROLE_HUNTER && all.isNotEmpty() && all.all { it.caught }) {
                     store.ended = End(g.id, "caught", by, at)
                 }
             }
@@ -391,10 +479,13 @@ class GameService : Service() {
             store.lastOk = now
             store.error = null
             store.nextSendAt = now + g.intervalMs
+            // la cible découvre où sont les chasseurs au moment où elle se dévoile
+            store.seenHunters = store.mates.filterValues { now - it.t < 15 * 60_000 && store.targets[it.id]?.caught != false }
+            store.seenAt = now
             if (scramble) store.scramblePending = false
             if (alertOut) Notifs.alert(
                 this, Notifs.Kind.URGENT, Notifs.idFor(Notifs.P_OUT, store.deviceId),
-                "⚠ Vous êtes hors zone !", "Les chasseurs sont prévenus. Revenez dans la zone de jeu."
+                "⚠ Vous êtes hors zone !", "Les ${Terms.of(g).hunters} sont prévenus. Revenez dans la zone de jeu."
             )
         } else {
             store.error = "Envoi impossible (réseau ?) — nouvel essai dans 1 min"

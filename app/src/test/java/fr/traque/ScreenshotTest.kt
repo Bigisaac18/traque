@@ -40,9 +40,10 @@ class ScreenshotTest {
         ctl.pause().stop().destroy()
     }
 
-    private fun game(store: Store, host: String = "zz") = Game(
+    private fun game(store: Store, host: String = "zz", zombie: Boolean = false) = Game(
         "g1", System.currentTimeMillis() - 40 * 60_000, 120, 5, 0, 2,
         Zone(48.8566, 2.3522, 1000), host, "Léa", 5, 1,
+        mode = if (zombie) Game.MODE_ZOMBIE else Game.MODE_CLASSIC,
     ).also { store.game = it }
 
     private fun pos(lat: Double, lon: Double, minAgo: Int, out: Boolean = false) =
@@ -74,6 +75,55 @@ class ScreenshotTest {
         s.targets = mapOf(s.deviceId to TargetState(s.deviceId, "Léo", "🦊", listOf(pos(48.856, 2.352, 2))))
         s.nextSendAt = System.currentTimeMillis() + 3 * 60_000 + 12_000
         s.lastOk = System.currentTimeMillis() - 2 * 60_000
+    })
+
+    @Test fun lobbyHost() = shoot("2_salon_orga", { s ->
+        s.role = Store.ROLE_LOBBY
+        s.wantRole = Store.ROLE_TARGET
+        s.ruleZombie = true
+        s.game = Game("g1", 0, 60, 5, 0, 0, null, s.deviceId, "Léo", 5, 1, System.currentTimeMillis(), Game.MODE_ZOMBIE)
+        val now = System.currentTimeMillis()
+        s.players = mapOf(
+            "m1" to Player("m1", "Max", "🐺", Store.ROLE_HUNTER, now, "g1"),
+            "t2" to Player("t2", "Tom", "🐸", Store.ROLE_TARGET, now, "g1"),
+            "t3" to Player("t3", "Inès", "🦉", Store.ROLE_TARGET, now, "g1"),
+        )
+    })
+
+    @Test fun lobbyGuest() = shoot("2b_salon_invite", { s ->
+        s.role = Store.ROLE_LOBBY
+        s.wantRole = Store.ROLE_HUNTER
+        s.game = Game("g1", 0, 60, 5, 100, 0, Zone(48.8566, 2.3522, 1000), "zz", "Léa", 10, 1, System.currentTimeMillis())
+        s.players = mapOf("zz" to Player("zz", "Léa", "🐯", Store.ROLE_TARGET, System.currentTimeMillis(), "g1"))
+    })
+
+    @Test fun targetZombie() = shoot("4b_survivant", { s ->
+        s.role = Store.ROLE_TARGET
+        game(s, zombie = true)
+        val now = System.currentTimeMillis()
+        s.targets = mapOf(
+            s.deviceId to TargetState(s.deviceId, "Léo", "🦊", listOf(pos(48.856, 2.352, 2))),
+            "t2" to TargetState("t2", "Tom", "🐸", caughtBy = "Max", caughtAt = now - 600_000),
+        )
+        s.seenHunters = mapOf(
+            "m1" to Mate("m1", "Max", "🐺", 48.858, 2.356, 10f, now - 120_000),
+            "t2" to Mate("t2", "Tom", "🐸", 48.853, 2.349, 10f, now - 150_000),
+        )
+        s.seenAt = now - 2 * 60_000
+        s.nextSendAt = now + 3 * 60_000
+        s.lastOk = now - 2 * 60_000
+    })
+
+    @Test fun endZombie() = shoot("5b_fin_zombie", { s ->
+        s.role = Store.ROLE_HUNTER
+        val g = game(s, zombie = true)
+        val now = System.currentTimeMillis()
+        s.targets = mapOf(
+            "t1" to TargetState("t1", "Léa", "🐯", listOf(pos(48.853, 2.349, 30), pos(48.857, 2.353, 10)), caughtBy = "Max", caughtAt = now - 1_500_000),
+            "t2" to TargetState("t2", "Tom", "🐸", listOf(pos(48.860, 2.345, 20)), caughtBy = "Léa", caughtAt = now - 600_000),
+            "t3" to TargetState("t3", "Inès", "🦉", listOf(pos(48.851, 2.358, 15)), caughtBy = "Max", caughtAt = now - 60_000),
+        )
+        s.ended = End(g.id, "caught", "Max", now)
     })
 
     @Test fun end() = shoot("5_fin", { s ->
