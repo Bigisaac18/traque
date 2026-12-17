@@ -87,6 +87,7 @@ object Relay {
 fun Store.send(o: JSONObject, tries: Int = 3): Boolean {
     if (!o.has("from")) o.put("from", deviceId)
     if (!o.has("name")) o.put("name", name)
+    if (!o.has("emo")) o.put("emo", emoji)
     repeat(tries) { attempt ->
         try {
             Relay.publish(code, o)

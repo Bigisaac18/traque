@@ -35,6 +35,8 @@ class GameService : Service() {
     companion object {
         const val EXTRA_FROM_BOOT = "fromBoot"
         private const val TICK_MS = 5_000L
+        /** Rayon du pouvoir « brouiller ». */
+        const val SCRAMBLE_M = 1000
     }
 
     private lateinit var store: Store
@@ -98,9 +100,12 @@ class GameService : Service() {
         return START_STICKY
     }
 
-    private fun title() = if (store.role == Store.ROLE_TARGET) "Vous êtes la cible" else "Traque en cours"
+    private fun title() = if (store.role == Store.ROLE_TARGET) "Vous êtes une cible" else "Traque en cours"
 
     // ---------------- boucle principale ----------------
+
+    private var lastHello = 0L
+    private var helloDue = true
 
     private fun loop() {
         var lastPoll = 0L
@@ -111,9 +116,11 @@ class GameService : Service() {
                 val now = System.currentTimeMillis()
                 val g = store.game
 
-                if (role == Store.ROLE_TARGET && g != null && !store.gamePublished) {
+                if (role == Store.ROLE_TARGET && g != null && store.isHost && !store.gamePublished) {
                     if (store.send(g.toJson())) store.gamePublished = true
                 }
+                if (helloDue || now - lastHello > 5 * 60_000) sayHello()
+
                 val pollMs = if (role == Store.ROLE_TARGET) 30_000L else 20_000L
                 if (now - lastPoll >= pollMs) {
                     lastPoll = now
@@ -123,14 +130,13 @@ class GameService : Service() {
 
                 if (g != null && now >= g.endsAt) {
                     val end = End(g.id, "time", "", g.endsAt)
-                    if (role == Store.ROLE_TARGET) store.send(end.toJson())
+                    if (store.isHost) store.send(end.toJson())
                     store.ended = end
                     continue
                 }
                 if (g != null) {
-                    if (role == Store.ROLE_TARGET) {
-                        if (store.bonusPending || now >= store.nextSendAt) sendPosition(g)
-                    } else {
+                    if (role == Store.ROLE_TARGET) targetTick(g, now)
+                    else {
                         maybePublishMe(g)
                         checkLost(g)
                     }
@@ -144,28 +150,45 @@ class GameService : Service() {
         stopSelf()
     }
 
+    /** Signale sa présence (liste des joueurs). */
+    private fun sayHello() {
+        val now = System.currentTimeMillis()
+        val g = store.game
+        val o = org.json.JSONObject().put("type", "hello").put("role", store.role)
+            .put("game", g?.id ?: "").put("t", now)
+        if (store.send(o, tries = 1)) {
+            lastHello = now
+            helloDue = false
+        } else lastHello = now - 4 * 60_000 // réessai dans 1 min
+    }
+
     private fun finish(end: End) {
         val g = store.game
-        val text = when (end.reason) {
-            "caught" -> "${g?.targetName ?: "La cible"} a été attrapée par ${end.by} !"
-            "time" -> "Temps écoulé : ${g?.targetName ?: "la cible"} a survécu !"
+        val text = when {
+            end.reason == "quit" -> null
+            end.reason == "caught" && store.role == Store.ROLE_TARGET -> "Vous avez été attrapé·e par ${end.by} !"
+            end.reason == "caught" -> "Toutes les cibles ont été attrapées !"
+            end.reason == "time" -> "Temps écoulé : fin de la partie !"
             else -> "${end.by} a arrêté la partie."
         }
-        Notifs.alert(this, Notifs.ID_END, "Partie terminée", text)
+        if (text != null) Notifs.alert(this, Notifs.Kind.URGENT, Notifs.ID_END, "Partie terminée", text)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     private fun updateNotification() {
         val g = store.game
-        val last = store.last
+        val now = System.currentTimeMillis()
         val text = when {
-            g == null -> "En attente que la cible lance la partie…"
+            g == null -> "En attente du lancement de la partie…"
+            now < g.firstPosAt -> "Avance des cibles : première position à ${Notifs.hhmm(g.firstPosAt)}"
             store.role == Store.ROLE_TARGET ->
                 if (store.lastOk > 0) "Dernier envoi à ${Notifs.hhmm(store.lastOk)} · prochain vers ${Notifs.hhmm(store.nextSendAt)}"
                 else "Envoi de votre position…"
-            last == null -> "En attente de la première position de la cible…"
-            else -> "Cible vue à ${Notifs.hhmm(last.fixTime)}" + if (last.outOfZone) " · HORS ZONE" else ""
+            else -> store.targets.values.filter { !it.caught }.joinToString(" · ") { t ->
+                t.last?.let { "${t.name} vue à ${Notifs.hhmm(it.fixTime)}" + if (it.outOfZone) " (HORS ZONE)" else "" }
+                    ?: "${t.name} : pas encore de position"
+            }.ifEmpty { "En attente des cibles…" }
         }
         if (text != lastNotifText) {
             lastNotifText = text
@@ -186,90 +209,171 @@ class GameService : Service() {
         }
         polledOnce = true
         if (store.error == "Réseau indisponible") store.error = null
-        var newPos: Position? = null
         for ((_, o) in msgs) {
             try {
-                process(o, catchUp)?.let { newPos = it }
+                process(o, catchUp)
             } catch (_: Exception) {
             }
         }
         msgs.lastOrNull()?.let { store.lastMsgId = it.first }
-        newPos?.let { if (!catchUp) Notifs.newPosition(this, it) }
     }
 
-    /** Traite un message ; renvoie la position de la cible si c'en est une nouvelle (chasseur). */
-    private fun process(o: JSONObject, catchUp: Boolean): Position? {
+    private fun process(o: JSONObject, catchUp: Boolean) {
         val role = store.role
+        val me = store.deviceId
         val from = o.optString("from")
         val name = o.optString("name", "?")
+        val emo = o.optString("emo", "")
         val type = o.optString("type")
-        val mine = from == store.deviceId
+        val mine = from == me
+        val now = System.currentTimeMillis()
+
+        if (type == "hello") {
+            if (from.isEmpty()) return
+            val p = Player(from, name, emo.ifEmpty { "🙂" }, o.optString("role"), o.optLong("t", now))
+            store.players = store.players + (from to p)
+            val g = store.game
+            if (p.role == Store.ROLE_TARGET && g != null && o.optString("game") == g.id) {
+                store.updateTarget(from, name, emo) { it }
+            }
+            return
+        }
 
         if (type == "game") {
-            if (role != Store.ROLE_HUNTER) return null
+            val adopt = role == Store.ROLE_HUNTER || (role == Store.ROLE_TARGET && !store.isHost)
+            if (!adopt) return
             val gm = Game.fromJson(o)
             val cur = store.game
             if (cur == null || (gm.start > cur.start && gm.id != cur.id)) {
                 store.clearGameData()
                 store.game = gm
-                if (!catchUp) Notifs.alert(this, Notifs.ID_ALERT, "La partie commence !", "${gm.targetName} est la cible. Bonne chasse !")
+                if (role == Store.ROLE_TARGET) {
+                    store.scrambleLeft = gm.powers
+                    store.skipLeft = gm.powers
+                    store.updateTarget(me, store.name, store.emoji) { it }
+                }
+                helloDue = true
+                if (!catchUp) Notifs.alert(
+                    this, Notifs.Kind.INFO, Notifs.ID_START, "La partie commence !",
+                    if (role == Store.ROLE_TARGET) "Vous êtes une des cibles. Sauvez-vous !"
+                    else "${gm.hostName} a lancé la partie. Bonne chasse !"
+                )
             }
-            return null
+            return
         }
 
-        val g = store.game ?: return null
-        if (o.optString("game") != g.id) return null
+        val g = store.game ?: return
+        if (o.optString("game") != g.id) return
 
         when (type) {
             "end" -> {
                 val end = End.fromJson(o)
-                if (role == Store.ROLE_HUNTER && end.at < store.joinedAt) {
+                if (!store.isHost && end.at < store.joinedAt) {
                     store.clearGameData() // partie déjà finie avant qu'on arrive : on attend la suivante
                 } else {
                     store.ended = end
                 }
             }
-            "pos" -> if (role == Store.ROLE_HUNTER) {
+            "pos" -> {
                 val p = Position.fromJson(o)
-                val last = store.last
-                if (last == null || p.sent > last.sent) {
-                    store.history = store.history + p
-                    store.last = p
-                    store.lastOk = System.currentTimeMillis()
-                    store.lostAlerted = false
-                    Notifs.cancel(this, Notifs.ID_LOST)
-                    if (p.outOfZone && !store.outAlerted) {
-                        store.outAlerted = true
-                        if (!catchUp) Notifs.alert(this, Notifs.ID_OUT, "⚠ La cible est sortie de la zone !", "Position de ${Notifs.hhmm(p.fixTime)} en dehors de la zone de jeu.")
-                    }
-                    if (!p.outOfZone) store.outAlerted = false
-                    return p
+                var isNew = false
+                var outAlert = false
+                store.updateTarget(from, name, emo) { t ->
+                    val last = t.last
+                    if (last != null && p.sent <= last.sent) return@updateTarget t
+                    isNew = true
+                    outAlert = p.outOfZone && !t.outAlerted
+                    t.copy(
+                        history = (t.history + p).takeLast(TargetState.MAX_HISTORY),
+                        lostAlerted = false,
+                        outAlerted = if (p.outOfZone) true else false,
+                    )
                 }
+                if (isNew && role == Store.ROLE_HUNTER && !catchUp) {
+                    Notifs.cancel(this, Notifs.idFor(Notifs.P_LOST, from))
+                    if (outAlert) Notifs.alert(
+                        this, Notifs.Kind.URGENT, Notifs.idFor(Notifs.P_OUT, from),
+                        "⚠ $name est sortie de la zone !", "Position de ${Notifs.hhmm(p.fixTime)} en dehors de la zone de jeu."
+                    ) else Notifs.alert(
+                        this, Notifs.Kind.POSITION, Notifs.idFor(Notifs.P_POSITION, from),
+                        "📍 Nouvelle position de $name" + if (p.scrambled) " (brouillée)" else "",
+                        "${Notifs.hhmm(p.fixTime)} · ±${p.accuracy.toInt()} m — toucher pour voir la carte"
+                    )
+                }
+                if (isNew && role == Store.ROLE_HUNTER) store.lastOk = now
             }
-            "hpos" -> if (role == Store.ROLE_HUNTER && !mine) {
-                store.mates = store.mates + (from to Mate.fromJson(o))
+            "skip" -> {
+                store.updateTarget(from, name, emo) { it.copy(skippedAt = o.optLong("t", now), lostAlerted = false) }
+                if (role == Store.ROLE_HUNTER && !catchUp) Notifs.alert(
+                    this, Notifs.Kind.INFO, Notifs.idFor(Notifs.P_POWER, from),
+                    "🙈 $name a utilisé un pouvoir", "Elle saute son prochain envoi de position."
+                )
+            }
+            "hpos" -> {
+                val m = Mate.fromJson(o)
+                if (!mine) store.mates = store.mates + (from to m)
+                val tr = store.trails
+                val pts = tr[from].orEmpty()
+                if (pts.lastOrNull() != (m.lat to m.lon)) store.trails = tr + (from to pts + (m.lat to m.lon))
             }
             "chat" -> if (role == Store.ROLE_HUNTER) {
                 val c = Chat.fromJson(o)
                 store.chats = store.chats + c
-                if (!mine && !catchUp) Notifs.alert(this, Notifs.ID_MESSAGE, "💬 ${c.name}", c.text)
+                if (!mine && !catchUp) Notifs.alert(this, Notifs.Kind.MESSAGE, Notifs.ID_MESSAGE, "💬 ${c.emoji} ${c.name}", c.text)
             }
             "bonus" -> {
                 store.bonusUsed = store.bonusUsed + 1
                 if (store.bonusUsed <= g.bonus) {
                     if (role == Store.ROLE_TARGET) {
                         store.bonusPending = true
-                        if (!catchUp) Notifs.alert(this, Notifs.ID_BONUS, "⚡ Les chasseurs ont utilisé un bonus", "Votre position est envoyée maintenant !")
+                        if (!catchUp) Notifs.alert(this, Notifs.Kind.INFO, Notifs.ID_BONUS, "⚡ Les chasseurs ont utilisé un bonus", "Votre position va être envoyée tout de suite !")
                     } else if (!mine && !catchUp) {
-                        Notifs.alert(this, Notifs.ID_BONUS, "⚡ $name a utilisé un bonus", "Nouvelle position de la cible dans un instant.")
+                        Notifs.alert(this, Notifs.Kind.INFO, Notifs.ID_BONUS, "⚡ $name a utilisé un bonus", "Nouvelle position des cibles dans un instant.")
                     }
                 }
             }
+            "caught" -> {
+                val tid = o.optString("target")
+                val quit = o.optBoolean("quit", false)
+                val at = o.optLong("at", now)
+                val by = o.optString("by", name)
+                store.updateTarget(tid, o.optString("tname"), o.optString("temo")) {
+                    if (it.caught) it else it.copy(caughtBy = if (quit) "" else by, caughtAt = at)
+                }
+                if (tid == me && role == Store.ROLE_TARGET) {
+                    store.ended = End(g.id, if (quit) "quit" else "caught", by, at)
+                    return
+                }
+                val tname = store.targets[tid]?.name ?: "Une cible"
+                if (role == Store.ROLE_HUNTER && !catchUp) Notifs.alert(
+                    this, Notifs.Kind.URGENT, Notifs.idFor(Notifs.P_CAUGHT, tid),
+                    if (quit) "$tname a abandonné" else "✋ $tname attrapée par $by !",
+                    store.targets.values.count { !it.caught }.let { n ->
+                        if (n == 0) "Plus aucune cible en jeu." else "Encore $n cible${if (n > 1) "s" else ""} en jeu."
+                    }
+                )
+                // toutes les cibles attrapées : fin de partie pour les chasseurs
+                val all = store.targets.values
+                if (role == Store.ROLE_HUNTER && all.isNotEmpty() && all.all { it.caught }) {
+                    store.ended = End(g.id, "caught", by, at)
+                }
+            }
         }
-        return null
     }
 
     // ---------------- cible ----------------
+
+    private fun targetTick(g: Game, now: Long) {
+        if (store.skipPending) {
+            val o = JSONObject().put("type", "skip").put("game", g.id).put("t", now)
+            if (store.send(o)) {
+                store.skipPending = false
+                store.nextSendAt = max(store.nextSendAt, max(now, g.firstPosAt)) + g.intervalMs
+                store.updateTarget(store.deviceId, store.name, store.emoji) { it.copy(skippedAt = now) }
+            }
+        }
+        if (now >= g.firstPosAt && (store.bonusPending || now >= store.nextSendAt)) sendPosition(g)
+    }
 
     private fun sendPosition(g: Game) {
         val loc = getFix(store.eco)
@@ -280,30 +384,35 @@ class GameService : Service() {
             return
         }
         val out = g.zone?.let { !it.contains(loc.latitude, loc.longitude) } ?: false
+        val scramble = store.scramblePending
+        val fuzz = if (scramble) max(g.fuzzM, SCRAMBLE_M) else g.fuzzM
         var lat = loc.latitude
         var lon = loc.longitude
         var acc = loc.accuracy
-        if (g.fuzzM > 0) {
+        if (fuzz > 0) {
             // position volontairement floue : décalage aléatoire, le vrai point reste dans le cercle
             val a = Random.nextDouble() * 2 * PI
-            val d = sqrt(Random.nextDouble()) * g.fuzzM
+            val d = sqrt(Random.nextDouble()) * fuzz
             lat += d * cos(a) / 111_320.0
             lon += d * sin(a) / (111_320.0 * cos(Math.toRadians(loc.latitude)))
-            acc = max(acc, g.fuzzM.toFloat())
+            acc = max(acc, fuzz.toFloat())
         }
-        val p = Position(lat, lon, acc, loc.time, battery(), now, out)
+        val p = Position(lat, lon, acc, loc.time, battery(), now, out, scramble)
         if (store.send(p.toJson(g.id))) {
-            store.last = p
-            store.history = store.history + p
+            var alertOut = false
+            store.updateTarget(store.deviceId, store.name, store.emoji) { t ->
+                alertOut = out && !t.outAlerted
+                t.copy(history = (t.history + p).takeLast(TargetState.MAX_HISTORY), outAlerted = out)
+            }
             store.lastOk = now
             store.error = null
             store.nextSendAt = now + g.intervalMs
             store.bonusPending = false
-            if (out && !store.outAlerted) {
-                store.outAlerted = true
-                Notifs.alert(this, Notifs.ID_OUT, "⚠ Vous êtes hors zone !", "Les chasseurs sont prévenus. Revenez dans la zone de jeu.")
-            }
-            if (!out) store.outAlerted = false
+            if (scramble) store.scramblePending = false
+            if (alertOut) Notifs.alert(
+                this, Notifs.Kind.URGENT, Notifs.idFor(Notifs.P_OUT, store.deviceId),
+                "⚠ Vous êtes hors zone !", "Les chasseurs sont prévenus. Revenez dans la zone de jeu."
+            )
         } else {
             store.error = "Envoi impossible (réseau ?) — nouvel essai dans 1 min"
             store.nextSendAt = now + 60_000
@@ -372,7 +481,7 @@ class GameService : Service() {
         val since = now - myLastPub
         val moved = myLastPubFix?.distanceTo(f)?.toDouble() ?: Double.MAX_VALUE
         if ((since >= 60_000 && moved >= 25) || since >= 5 * 60_000) {
-            val m = Mate(store.deviceId, store.name, f.latitude, f.longitude, f.accuracy, f.time)
+            val m = Mate(store.deviceId, store.name, store.emoji, f.latitude, f.longitude, f.accuracy, f.time)
             if (store.send(m.toJson(g.id), tries = 1)) {
                 myLastPub = now
                 myLastPubFix = f
@@ -380,16 +489,20 @@ class GameService : Service() {
         }
     }
 
-    /** Prévient si la cible n'a rien envoyé depuis bien plus longtemps que prévu. */
+    /** Prévient si une cible n'a rien envoyé depuis bien plus longtemps que prévu. */
     private fun checkLost(g: Game) {
         val now = System.currentTimeMillis()
-        val ref = store.last?.sent ?: g.start
-        if (now - ref > g.intervalMs + 10 * 60_000 && !store.lostAlerted) {
-            store.lostAlerted = true
-            Notifs.alert(
-                this, Notifs.ID_LOST, "Pas de nouvelles de la cible",
-                "Aucune position depuis ${Notifs.durationText(now - ref)} (batterie vide, plus de réseau ?)"
-            )
+        for (t in store.targets.values) {
+            if (t.caught || t.lostAlerted) continue
+            val ref = maxOf(t.last?.sent ?: 0, t.skippedAt, g.firstPosAt)
+            if (now - ref > g.intervalMs + 10 * 60_000) {
+                store.updateTarget(t.id, t.name, t.emoji) { it.copy(lostAlerted = true) }
+                Notifs.alert(
+                    this, Notifs.Kind.URGENT, Notifs.idFor(Notifs.P_LOST, t.id),
+                    "Pas de nouvelles de ${t.name}",
+                    "Aucune position depuis ${Notifs.durationText(now - ref)} (batterie vide, plus de réseau ?)"
+                )
+            }
         }
     }
 

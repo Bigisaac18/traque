@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Logo : viseur rouge et blanc -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp" android:height="120dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#C62828" android:pathData="M24,0a24,24 0,1 1,0 48a24,24 0,1 1,0 -48z"/>
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="2.6" android:fillColor="#00000000"
+        android:pathData="M24,10a14,14 0,1 1,0 28a14,14 0,1 1,0 -28z"/>
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="2.6" android:strokeLineCap="round"
+        android:pathData="M24,5v9M24,34v9M5,24h9M34,24h9"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M24,19.5a4.5,4.5 0,1 1,0 9a4.5,4.5 0,1 1,0 -9z"/>
+</vector>

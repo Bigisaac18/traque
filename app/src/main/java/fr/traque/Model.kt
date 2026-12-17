@@ -1,6 +1,7 @@
 package fr.traque
 
 import android.location.Location
+import org.json.JSONArray
 import org.json.JSONObject
 
 fun distanceM(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
@@ -9,12 +10,16 @@ fun distanceM(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
     return r[0].toDouble()
 }
 
+/** Longueur d'un trajet (en mètres). */
+fun pathLength(points: List<Pair<Double, Double>>): Double =
+    points.zipWithNext().sumOf { (a, b) -> distanceM(a.first, a.second, b.first, b.second) }
+
 /** Zone de jeu : un cercle. */
 data class Zone(val lat: Double, val lon: Double, val radius: Int) {
     fun contains(la: Double, lo: Double) = distanceM(la, lo, lat, lon) <= radius
 }
 
-/** Règles de la partie, choisies par la cible au lancement. */
+/** Règles de la partie, choisies par la cible qui la crée (l'hôte). */
 data class Game(
     val id: String,
     val start: Long,
@@ -23,14 +28,19 @@ data class Game(
     val fuzzM: Int,         // 0 = position exacte
     val bonus: Int,
     val zone: Zone?,
-    val targetName: String,
+    val hostId: String,
+    val hostName: String,
+    val headStartMin: Int,  // avance des cibles avant la 1re position
+    val powers: Int,        // nombre de chaque pouvoir par cible
 ) {
     val intervalMs get() = intervalMin * 60_000L
     val endsAt get() = if (durationMin > 0) start + durationMin * 60_000L else Long.MAX_VALUE
+    val firstPosAt get() = start + headStartMin * 60_000L
 
     fun toJson(): JSONObject = JSONObject()
         .put("type", "game").put("game", id).put("start", start).put("dur", durationMin)
-        .put("int", intervalMin).put("fuzz", fuzzM).put("bonus", bonus).put("tname", targetName)
+        .put("int", intervalMin).put("fuzz", fuzzM).put("bonus", bonus)
+        .put("host", hostId).put("tname", hostName).put("head", headStartMin).put("pow", powers)
         .apply { zone?.let { put("zlat", it.lat); put("zlon", it.lon); put("zr", it.radius) } }
 
     companion object {
@@ -38,61 +48,117 @@ data class Game(
             o.getString("game"), o.getLong("start"), o.getInt("dur"), o.getInt("int"),
             o.getInt("fuzz"), o.getInt("bonus"),
             if (o.has("zr")) Zone(o.getDouble("zlat"), o.getDouble("zlon"), o.getInt("zr")) else null,
-            o.optString("tname", "La cible"),
+            o.optString("host", o.optString("from")), o.optString("tname", "La cible"),
+            o.optInt("head", 0), o.optInt("pow", 0),
         )
     }
 }
 
-/** Position envoyée par la cible. */
+/** Position envoyée par une cible. */
 data class Position(
     val lat: Double,
     val lon: Double,
     val accuracy: Float,
-    val fixTime: Long,     // heure de la mesure
+    val fixTime: Long,
     val battery: Int,
-    val sent: Long,        // heure de l'envoi
+    val sent: Long,
     val outOfZone: Boolean,
+    val scrambled: Boolean = false,
 ) {
     fun toJson(gameId: String): JSONObject = JSONObject()
         .put("type", "pos").put("game", gameId).put("lat", lat).put("lon", lon)
         .put("acc", accuracy.toDouble()).put("t", fixTime).put("bat", battery)
-        .put("sent", sent).put("out", outOfZone)
+        .put("sent", sent).put("out", outOfZone).put("scr", scrambled)
 
     companion object {
         fun fromJson(o: JSONObject) = Position(
             o.getDouble("lat"), o.getDouble("lon"), o.getDouble("acc").toFloat(), o.getLong("t"),
             o.optInt("bat", -1), o.optLong("sent", o.getLong("t")), o.optBoolean("out", false),
+            o.optBoolean("scr", false),
         )
     }
 }
 
+/** Ce que l'on sait d'une cible. */
+data class TargetState(
+    val id: String,
+    val name: String,
+    val emoji: String,
+    val history: List<Position> = emptyList(),
+    val caughtBy: String? = null,   // pseudo du chasseur, "" = a abandonné
+    val caughtAt: Long = 0,
+    val skippedAt: Long = 0,        // dernier envoi sauté (pouvoir)
+    val outAlerted: Boolean = false,
+    val lostAlerted: Boolean = false,
+) {
+    val last get() = history.lastOrNull()
+    val caught get() = caughtBy != null
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id).put("name", name).put("emo", emoji)
+        .put("hist", JSONArray(history.map { it.toJson("") }))
+        .put("cby", caughtBy ?: JSONObject.NULL).put("cat", caughtAt).put("skip", skippedAt)
+        .put("oa", outAlerted).put("la", lostAlerted)
+
+    companion object {
+        const val MAX_HISTORY = 200
+        fun fromJson(o: JSONObject): TargetState {
+            val h = o.optJSONArray("hist") ?: JSONArray()
+            return TargetState(
+                o.getString("id"), o.optString("name", "?"), o.optString("emo", "🎯"),
+                (0 until h.length()).map { Position.fromJson(h.getJSONObject(it)) },
+                if (o.isNull("cby")) null else o.optString("cby"), o.optLong("cat"), o.optLong("skip"),
+                o.optBoolean("oa"), o.optBoolean("la"),
+            )
+        }
+    }
+}
+
 /** Position d'un chasseur. */
-data class Mate(val id: String, val name: String, val lat: Double, val lon: Double, val accuracy: Float, val t: Long) {
+data class Mate(val id: String, val name: String, val emoji: String, val lat: Double, val lon: Double, val accuracy: Float, val t: Long) {
     fun toJson(gameId: String): JSONObject = JSONObject()
-        .put("type", "hpos").put("game", gameId).put("from", id).put("name", name)
+        .put("type", "hpos").put("game", gameId).put("from", id).put("name", name).put("emo", emoji)
         .put("lat", lat).put("lon", lon).put("acc", accuracy.toDouble()).put("t", t)
 
     companion object {
         fun fromJson(o: JSONObject) = Mate(
-            o.getString("from"), o.optString("name", "?"), o.getDouble("lat"), o.getDouble("lon"),
-            o.optDouble("acc", 0.0).toFloat(), o.getLong("t"),
+            o.getString("from"), o.optString("name", "?"), o.optString("emo", "🔎"),
+            o.getDouble("lat"), o.getDouble("lon"), o.optDouble("acc", 0.0).toFloat(), o.getLong("t"),
+        )
+    }
+}
+
+/** Un joueur vu récemment (présence). */
+data class Player(val id: String, val name: String, val emoji: String, val role: String, val t: Long) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("from", id).put("name", name).put("emo", emoji).put("role", role).put("t", t)
+
+    companion object {
+        fun fromJson(o: JSONObject) = Player(
+            o.getString("from"), o.optString("name", "?"), o.optString("emo", "🙂"),
+            o.optString("role", Store.ROLE_HUNTER), o.optLong("t"),
         )
     }
 }
 
 /** Message rapide entre chasseurs. */
-data class Chat(val from: String, val name: String, val text: String, val t: Long) {
+data class Chat(val from: String, val name: String, val emoji: String, val text: String, val t: Long) {
     fun toJson(gameId: String): JSONObject = JSONObject()
         .put("type", "chat").put("game", gameId).put("from", from).put("name", name)
-        .put("text", text).put("t", t)
+        .put("emo", emoji).put("text", text).put("t", t)
 
     companion object {
-        fun fromJson(o: JSONObject) =
-            Chat(o.optString("from"), o.optString("name", "?"), o.optString("text"), o.optLong("t"))
+        fun fromJson(o: JSONObject) = Chat(
+            o.optString("from"), o.optString("name", "?"), o.optString("emo", ""),
+            o.optString("text"), o.optLong("t"),
+        )
     }
 }
 
-/** Fin de partie : "caught" (attrapée), "time" (temps écoulé), "stopped" (arrêtée par la cible). */
+/**
+ * Fin de partie (ou fin personnelle pour une cible attrapée) :
+ * "caught" (toutes les cibles attrapées / moi attrapé), "time", "stopped", "quit".
+ */
 data class End(val gameId: String, val reason: String, val by: String, val at: Long) {
     fun toJson(): JSONObject = JSONObject()
         .put("type", "end").put("game", gameId).put("reason", reason).put("by", by).put("at", at)
@@ -102,3 +168,6 @@ data class End(val gameId: String, val reason: String, val by: String, val at: L
             End(o.getString("game"), o.optString("reason", "stopped"), o.optString("by", "?"), o.optLong("at"))
     }
 }
+
+/** Petit carnet des trajets des chasseurs (pour l'écran de fin). */
+typealias Trails = Map<String, List<Pair<Double, Double>>>

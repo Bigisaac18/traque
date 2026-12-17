@@ -1,0 +1,95 @@
+package fr.traque
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import android.view.View
+import org.robolectric.RuntimeEnvironment
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
+
+/** Rendu des écrans principaux en PNG (vérification visuelle, pas un vrai test). */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w400dp-h860dp-xxhdpi")
+class ScreenshotTest {
+    private val out = File(System.getProperty("shots.dir") ?: "build/shots").apply { mkdirs() }
+
+    private fun shoot(name: String, setup: (Store) -> Unit, after: (MainActivity) -> Unit = {}) {
+        val ctx = RuntimeEnvironment.getApplication()
+        ctx.getSharedPreferences("traque", Context.MODE_PRIVATE).edit().clear().commit()
+        val store = Store(ctx)
+        store.name = "Léo"; store.code = "FORET"; store.emoji = "🦊"
+        setup(store)
+        val ctl = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val a = ctl.get()
+        after(a)
+        shadowOf(Looper.getMainLooper()).idle()
+        val root: View = a.window.decorView
+        val bmp = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(bmp))
+        FileOutputStream(File(out, "$name.png")).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        ctl.pause().stop().destroy()
+    }
+
+    private fun game(store: Store, host: String = "zz") = Game(
+        "g1", System.currentTimeMillis() - 40 * 60_000, 120, 5, 0, 2,
+        Zone(48.8566, 2.3522, 1000), host, "Léa", 5, 1,
+    ).also { store.game = it }
+
+    private fun pos(lat: Double, lon: Double, minAgo: Int, out: Boolean = false) =
+        System.currentTimeMillis().let { Position(lat, lon, 25f, it - minAgo * 60_000L, 64, it - minAgo * 60_000L, out) }
+
+    @Test fun home() = shoot("1_accueil", {})
+
+    @Test fun hunter() = shoot("3_chasseur", { s ->
+        s.role = Store.ROLE_HUNTER
+        val g = game(s)
+        s.targets = mapOf(
+            "t1" to TargetState("t1", "Léa", "🐯", listOf(pos(48.853, 2.349, 14), pos(48.855, 2.351, 9), pos(48.857, 2.353, 4))),
+            "t2" to TargetState("t2", "Tom", "🐸", listOf(pos(48.860, 2.345, 3, out = true))),
+        )
+        s.mates = mapOf("m1" to Mate("m1", "Max", "🐺", 48.858, 2.356, 10f, System.currentTimeMillis() - 60_000))
+        s.players = mapOf("m1" to Player("m1", "Max", "🐺", Store.ROLE_HUNTER, System.currentTimeMillis()))
+        s.chats = listOf(Chat("m1", "Max", "🐺", "Je la vois !", System.currentTimeMillis() - 120_000))
+        s.bonusUsed = 1
+        g.hashCode()
+    })
+
+    @Test @Config(qualifiers = "+night") fun hunterDark() {
+        hunter()
+        File(out, "3_chasseur.png").renameTo(File(out, "6_chasseur_sombre.png"))
+    }
+
+    @Test fun target() = shoot("4_cible", { s ->
+        s.role = Store.ROLE_TARGET
+        game(s, host = s.deviceId)
+        s.scrambleLeft = 1; s.skipLeft = 1
+        s.targets = mapOf(s.deviceId to TargetState(s.deviceId, "Léo", "🦊", listOf(pos(48.856, 2.352, 2))))
+        s.nextSendAt = System.currentTimeMillis() + 3 * 60_000 + 12_000
+        s.lastOk = System.currentTimeMillis() - 2 * 60_000
+    })
+
+    @Test fun end() = shoot("5_fin", { s ->
+        s.role = Store.ROLE_HUNTER
+        val g = game(s)
+        s.targets = mapOf(
+            "t1" to TargetState("t1", "Léa", "🐯", listOf(pos(48.853, 2.349, 30), pos(48.855, 2.351, 20), pos(48.857, 2.353, 10)),
+                caughtBy = "Max", caughtAt = System.currentTimeMillis()),
+        )
+        s.trails = mapOf(s.deviceId to listOf(48.850 to 2.346, 48.854 to 2.350, 48.857 to 2.353), "m1" to listOf(48.860 to 2.360, 48.857 to 2.354))
+        s.players = mapOf(
+            "m1" to Player("m1", "Max", "🐺", Store.ROLE_HUNTER, System.currentTimeMillis()),
+            s.deviceId to Player(s.deviceId, "Léo", "🦊", Store.ROLE_HUNTER, System.currentTimeMillis()),
+        )
+        s.ended = End(g.id, "caught", "Max", System.currentTimeMillis())
+    })
+}
