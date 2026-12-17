@@ -4,13 +4,14 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import org.osmdroid.tileprovider.tilesource.ITileSource
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
-import org.osmdroid.tileprovider.tilesource.XYTileSource
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.util.MapTileIndex
@@ -26,15 +27,34 @@ import kotlin.math.max
 
 /** Tout ce qui touche à la carte : fonds de carte, pastilles, zone, trajets. */
 object MapUi {
-    private val CARTO_DARK = XYTileSource(
-        "CartoDark", 0, 20, 256, ".png",
-        arrayOf(
-            "https://a.basemaps.cartocdn.com/dark_all/",
-            "https://b.basemaps.cartocdn.com/dark_all/",
-            "https://c.basemaps.cartocdn.com/dark_all/",
-        ),
-        "© OpenStreetMap © CARTO",
-    )
+    /**
+     * Plan sombre : la carte OpenStreetMap habituelle, couleurs inversées puis teintes
+     * remises dans le bon sens (l'eau reste bleue). Aucun service ni clé en plus.
+     */
+    private val DARK_FILTER: ColorMatrixColorFilter = run {
+        val invert = ColorMatrix(floatArrayOf(
+            -1f, 0f, 0f, 0f, 255f,
+            0f, -1f, 0f, 0f, 255f,
+            0f, 0f, -1f, 0f, 255f,
+            0f, 0f, 0f, 1f, 0f,
+        ))
+        val hue180 = ColorMatrix(floatArrayOf(
+            -0.574f, 1.430f, 0.144f, 0f, 0f,
+            0.426f, 0.430f, 0.144f, 0f, 0f,
+            0.426f, 1.430f, -0.856f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f,
+        ))
+        // un peu moins de contraste, et pas de noir pur : les routes ressortent mieux
+        val dim = ColorMatrix(floatArrayOf(
+            0.82f, 0f, 0f, 0f, 30f,
+            0f, 0.82f, 0f, 0f, 30f,
+            0f, 0f, 0.82f, 0f, 34f,
+            0f, 0f, 0f, 1f, 0f,
+        ))
+        invert.postConcat(hue180)
+        invert.postConcat(dim)
+        ColorMatrixColorFilter(invert)
+    }
 
     private val ESRI_SATELLITE = object : OnlineTileSourceBase(
         "EsriSatellite", 0, 19, 256, "",
@@ -49,25 +69,31 @@ object MapUi {
 
     fun styleLabel(s: String) = STYLES.firstOrNull { it.first == s }?.second ?: s
 
-    private fun source(style: String, dark: Boolean): ITileSource = when (if (style == "auto") (if (dark) "dark" else "standard") else style) {
-        "dark" -> CARTO_DARK
-        "satellite" -> ESRI_SATELLITE
-        else -> TileSourceFactory.MAPNIK
-    }
+    private fun resolve(style: String, dark: Boolean) =
+        if (style == "auto") (if (dark) "dark" else "standard") else style
+
+    private fun source(style: String, dark: Boolean): ITileSource =
+        if (resolve(style, dark) == "satellite") ESRI_SATELLITE else TileSourceFactory.MAPNIK
 
     fun newMap(ctx: Context, style: String, dark: Boolean) = MapView(ctx).apply {
-        setTileSource(source(style, dark))
         setMultiTouchControls(true)
         zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
         isTilesScaledToDpi = true
         controller.setZoom(6.0)
         controller.setCenter(GeoPoint(46.6, 2.4)) // France, en attendant mieux
         overlays.add(CopyrightOverlay(ctx).apply { setTextSize(9) })
+        applyStyle(this, style, dark)
     }
 
     fun applyStyle(map: MapView, style: String, dark: Boolean) {
         val s = source(style, dark)
         if (map.tileProvider.tileSource.name() != s.name()) map.setTileSource(s)
+        val filter = if (resolve(style, dark) == "dark") DARK_FILTER else null
+        if (map.tag !== filter) {
+            map.tag = filter
+            map.overlayManager.tilesOverlay.setColorFilter(filter)
+            map.invalidate()
+        }
     }
 
     /** Retire tout sauf « ma position », le copyright et la gestion des touchers. */
