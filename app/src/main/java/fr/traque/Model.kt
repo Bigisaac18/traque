@@ -141,20 +141,6 @@ data class Player(val id: String, val name: String, val emoji: String, val role:
     }
 }
 
-/** Message rapide entre chasseurs. */
-data class Chat(val from: String, val name: String, val emoji: String, val text: String, val t: Long) {
-    fun toJson(gameId: String): JSONObject = JSONObject()
-        .put("type", "chat").put("game", gameId).put("from", from).put("name", name)
-        .put("emo", emoji).put("text", text).put("t", t)
-
-    companion object {
-        fun fromJson(o: JSONObject) = Chat(
-            o.optString("from"), o.optString("name", "?"), o.optString("emo", ""),
-            o.optString("text"), o.optLong("t"),
-        )
-    }
-}
-
 /**
  * Fin de partie (ou fin personnelle pour une cible attrapée) :
  * "caught" (toutes les cibles attrapées / moi attrapé), "time", "stopped", "quit".

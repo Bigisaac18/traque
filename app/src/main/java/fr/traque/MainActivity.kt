@@ -86,7 +86,6 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var targetRow2: LinearLayout
     private lateinit var hunterRow1: LinearLayout
     private lateinit var hunterRow2: LinearLayout
-    private lateinit var bonusBtn: Button
     private lateinit var scrambleBtn: Button
     private lateinit var skipBtn: Button
     private var mapSig = ""
@@ -457,8 +456,6 @@ class MainActivity : Activity(), SensorEventListener {
             { store.ruleDuration }, { store.ruleDuration = it }))
         col.addView(choiceRow("Précision de la position envoyée",
             listOf("Exacte" to 0, "±100 m" to 100, "±300 m" to 300), { store.ruleFuzz }, { store.ruleFuzz = it }))
-        col.addView(choiceRow("Positions bonus pour les chasseurs",
-            listOf("Aucune" to 0, "1" to 1, "2" to 2, "3" to 3), { store.ruleBonus }, { store.ruleBonus = it }))
         col.addView(choiceRow("Pouvoirs de chaque cible (brouiller / sauter un envoi)",
             listOf("Aucun" to 0, "1 de chaque" to 1, "2 de chaque" to 2), { store.rulePowers }, { store.rulePowers = it }))
         col.addView(choiceRow("Zone de jeu (rayon)",
@@ -577,7 +574,7 @@ class MainActivity : Activity(), SensorEventListener {
             durationMin = store.ruleDuration,
             intervalMin = store.ruleInterval,
             fuzzM = store.ruleFuzz,
-            bonus = store.ruleBonus,
+            bonus = 0,
             zone = if (r > 0 && c != null) Zone(c.latitude, c.longitude, r) else null,
             hostId = store.deviceId,
             hostName = store.name,
@@ -640,18 +637,13 @@ class MainActivity : Activity(), SensorEventListener {
         scrambleBtn = smallButton("🌫 Brouiller", pal.slate) { useScramble() }
         skipBtn = smallButton("🙈 Sauter un envoi", pal.slate) { useSkip() }
         targetRow2 = hRow(scrambleBtn, skipBtn)
-        bonusBtn = smallButton("⚡ Bonus", pal.orange) { useBonus() }
         hunterRow1 = hRow(
             smallButton("🎯 Cible", pal.red) { centerOnTarget(cycle = true) },
             smallButton("📍 Moi", pal.blue) { centerOnMe() },
             smallButton("⭕ Zone", pal.orange) { centerOnZone() },
             menu(),
         )
-        hunterRow2 = hRow(
-            bonusBtn,
-            smallButton("💬 Message", pal.blue) { sendMessage() },
-            smallButton("✋ Attrapé !", pal.red) { caughtAsHunter() },
-        )
+        hunterRow2 = hRow(smallButton("✋ Attrapé !", pal.red) { caughtAsHunter() })
         listOf(targetRow2, targetRow1, hunterRow2, hunterRow1).forEach {
             it.setBackgroundColor(pal.bg)
             v.addView(it)
@@ -694,14 +686,13 @@ class MainActivity : Activity(), SensorEventListener {
                 } else {
                     val next = store.nextSendAt
                     sb.append("\n📡 ")
-                    if (next <= now || store.bonusPending) sb.append("Envoi de votre position…")
+                    if (next <= now) sb.append("Envoi de votre position…")
                     else sb.append("Prochain envoi dans ").colored(mmss(next - now), Color.WHITE)
                     if (store.lastOk > 0) sb.append(" · dernier à ${Notifs.hhmm(store.lastOk)}")
                 }
                 if (store.scramblePending) sb.append("\n🌫 Votre prochaine position sera brouillée")
                 if (store.skipPending) sb.append("\n🙈 Envoi sauté en cours…")
                 timeLeft(g)?.let { sb.append("\n⏱ $it") }
-                if (g.bonus > 0) sb.append("\n⚡ Bonus restants aux chasseurs : ${max(0, g.bonus - store.bonusUsed)}")
                 val hunters = store.players.values.count { it.role == Store.ROLE_HUNTER && now - it.t < 15 * 60_000 }
                 val others = targets.values.count { it.id != store.deviceId && !it.caught }
                 sb.append("\n👥 $hunters chasseur${if (hunters > 1) "s" else ""}")
@@ -744,10 +735,6 @@ class MainActivity : Activity(), SensorEventListener {
                     }
                 }
                 timeLeft(g)?.let { sb.append(if (now >= g.firstPosAt) " · $it" else "\n⏱ $it") }
-                store.chats.lastOrNull()?.let {
-                    sb.append("\n💬 ").colored("${it.emoji} ${it.name}", light(Palette.hunterColor(it.from)))
-                        .append(" : ${it.text} (${Notifs.ago(it.t)})")
-                }
             }
         }
         store.error?.let { sb.append("\n").colored("⚠ $it", light(pal.orange)) }
@@ -758,9 +745,6 @@ class MainActivity : Activity(), SensorEventListener {
         targetRow2.visibility = if (isTarget && (g?.powers ?: 0) > 0) View.VISIBLE else View.GONE
         hunterRow1.visibility = if (!isTarget) View.VISIBLE else View.GONE
         hunterRow2.visibility = hunterRow1.visibility
-        val left = g?.let { max(0, it.bonus - store.bonusUsed) } ?: 0
-        bonusBtn.text = "⚡ Bonus ($left)"
-        bonusBtn.alpha = if (left > 0 && g != null && now >= g.firstPosAt) 1f else 0.45f
         scrambleBtn.text = "🌫 Brouiller (${store.scrambleLeft})"
         scrambleBtn.alpha = if (store.scrambleLeft > 0 && !store.scramblePending) 1f else 0.45f
         skipBtn.text = "🙈 Sauter un envoi (${store.skipLeft})"
@@ -1035,7 +1019,6 @@ class MainActivity : Activity(), SensorEventListener {
             append("Avance des cibles : ${if (g.headStartMin == 0) "aucune" else "${g.headStartMin} min"}\n")
             append("Durée : ${if (g.durationMin == 0) "illimitée" else Notifs.durationText(g.durationMin * 60_000L)}\n")
             append("Précision : ${if (g.fuzzM == 0) "exacte" else "floue (±${g.fuzzM} m)"}\n")
-            append("Bonus des chasseurs : ${g.bonus} (utilisés : ${minOf(store.bonusUsed, g.bonus)})\n")
             append("Pouvoirs de chaque cible : ${if (g.powers == 0) "aucun" else "${g.powers} brouillage(s) et ${g.powers} envoi(s) sauté(s)"}\n")
             append("Zone : ${g.zone?.let { if (it.radius >= 1000) "rayon ${it.radius / 1000} km" else "rayon ${it.radius} m" } ?: "aucune"}")
         }
@@ -1149,23 +1132,6 @@ class MainActivity : Activity(), SensorEventListener {
             .show()
     }
 
-    private fun useBonus() {
-        val g = store.game ?: return toast("La partie n'a pas encore commencé")
-        if (System.currentTimeMillis() < g.firstPosAt) return toast("Les cibles ont encore de l'avance : patience !")
-        val left = g.bonus - store.bonusUsed
-        if (left <= 0) return toast("Plus de bonus disponible")
-        AlertDialog.Builder(this)
-            .setTitle("Utiliser un bonus ? ($left restant${if (left > 1) "s" else ""})")
-            .setMessage("Toutes les cibles devront envoyer leur position immédiatement. Le bonus est partagé entre tous les chasseurs.")
-            .setPositiveButton("Utiliser") { _, _ ->
-                publish(JSONObject().put("type", "bonus").put("game", g.id)) { ok ->
-                    toast(if (ok) "Bonus envoyé ! Positions dans un instant…" else "Échec de l'envoi (réseau ?)")
-                }
-            }
-            .setNegativeButton("Annuler", null)
-            .show()
-    }
-
     private fun useScramble() {
         if (store.game == null) return
         if (store.scramblePending) return toast("Le brouillage est déjà activé pour le prochain envoi")
@@ -1196,37 +1162,6 @@ class MainActivity : Activity(), SensorEventListener {
             }
             .setNegativeButton("Annuler", null)
             .show()
-    }
-
-    private fun sendMessage() {
-        val g = store.game ?: return toast("La partie n'a pas encore commencé")
-        val quick = arrayOf(
-            "Je la vois !", "Je suis sur sa trace", "Je bloque par ici", "Regroupement !",
-            "J'ai besoin d'aide", "Fausse piste", "Autre…",
-        )
-        AlertDialog.Builder(this)
-            .setTitle("Message aux chasseurs")
-            .setItems(quick) { _, i ->
-                if (i == quick.lastIndex) {
-                    val input = EditText(this).apply { isSingleLine = true; hint = "Votre message" }
-                    AlertDialog.Builder(this)
-                        .setTitle("Message aux chasseurs")
-                        .setView(input)
-                        .setPositiveButton("Envoyer") { _, _ ->
-                            val t = input.text.toString().trim().take(120)
-                            if (t.isNotEmpty()) postChat(g, t)
-                        }
-                        .setNegativeButton("Annuler", null)
-                        .show()
-                } else postChat(g, quick[i])
-            }
-            .show()
-    }
-
-    private fun postChat(g: Game, text: String) {
-        publish(Chat(store.deviceId, store.name, store.emoji, text, System.currentTimeMillis()).toJson(g.id)) { ok ->
-            toast(if (ok) "Message envoyé" else "Échec de l'envoi (réseau ?)")
-        }
     }
 
     private fun backHome() {
@@ -1305,7 +1240,6 @@ class MainActivity : Activity(), SensorEventListener {
                     sb.append(" — ${Notifs.km(pathLength(pts))}\n")
                 }
             }
-            if (g.bonus > 0) sb.append("\n⚡ Bonus utilisés : ${minOf(store.bonusUsed, g.bonus)} / ${g.bonus}")
             sb.append("\n⏱ Durée de la partie : ${Notifs.durationText(e.at - g.start)}")
         }
         endText.text = sb.trimEnd()

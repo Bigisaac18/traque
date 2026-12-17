@@ -59,8 +59,6 @@ class ScreenshotTest {
         )
         s.mates = mapOf("m1" to Mate("m1", "Max", "🐺", 48.858, 2.356, 10f, System.currentTimeMillis() - 60_000))
         s.players = mapOf("m1" to Player("m1", "Max", "🐺", Store.ROLE_HUNTER, System.currentTimeMillis()))
-        s.chats = listOf(Chat("m1", "Max", "🐺", "Je la vois !", System.currentTimeMillis() - 120_000))
-        s.bonusUsed = 1
         g.hashCode()
     })
 

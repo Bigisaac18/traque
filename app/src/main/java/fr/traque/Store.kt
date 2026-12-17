@@ -43,7 +43,6 @@ class Store(ctx: Context) {
     var ruleInterval: Int get() = gi("ruleInterval", 5); set(v) = pi("ruleInterval", v)
     var ruleDuration: Int get() = gi("ruleDuration", 0); set(v) = pi("ruleDuration", v)
     var ruleFuzz: Int get() = gi("ruleFuzz", 0); set(v) = pi("ruleFuzz", v)
-    var ruleBonus: Int get() = gi("ruleBonus", 1); set(v) = pi("ruleBonus", v)
     var ruleZone: Int get() = gi("ruleZone", 0); set(v) = pi("ruleZone", v)
     var ruleHead: Int get() = gi("ruleHead", 5); set(v) = pi("ruleHead", v)
     var rulePowers: Int get() = gi("rulePowers", 1); set(v) = pi("rulePowers", v)
@@ -85,23 +84,14 @@ class Store(ctx: Context) {
     var players: Map<String, Player>
         get() = jsonMap("players") { Player.fromJson(it) }
         set(v) = putJsonMap("players", v) { it.toJson() }
-    var chats: List<Chat>
-        get() = runCatching {
-            val a = JSONArray(gs("chats") ?: "[]")
-            (0 until a.length()).map { Chat.fromJson(a.getJSONObject(it)) }
-        }.getOrDefault(emptyList())
-        set(v) = ps("chats", JSONArray(v.takeLast(30).map { it.toJson("") }).toString())
-
     // côté cible
     var lastOk: Long get() = gl("lastOk"); set(v) = pl("lastOk", v)
     var nextSendAt: Long get() = gl("nextSendAt"); set(v) = pl("nextSendAt", v)
-    var bonusPending: Boolean get() = gb("bonusPending"); set(v) = pb("bonusPending", v)
     var scrambleLeft: Int get() = gi("scrambleLeft", 0); set(v) = pi("scrambleLeft", v)
     var skipLeft: Int get() = gi("skipLeft", 0); set(v) = pi("skipLeft", v)
     var scramblePending: Boolean get() = gb("scramblePending"); set(v) = pb("scramblePending", v)
     var skipPending: Boolean get() = gb("skipPending"); set(v) = pb("skipPending", v)
 
-    var bonusUsed: Int get() = gi("bonusUsed", 0); set(v) = pi("bonusUsed", v)
     var lastMsgId: String? get() = gs("lastMsgId"); set(v) = ps("lastMsgId", v)
     var error: String? get() = gs("error"); set(v) = ps("error", v)
 
@@ -125,8 +115,8 @@ class Store(ctx: Context) {
         const val ROLE_TARGET = "target"
         const val ROLE_HUNTER = "hunter"
         private val GAME_KEYS = listOf(
-            "game", "ended", "gamePublished", "targets", "mates", "trails", "chats", "lastOk",
-            "nextSendAt", "bonusUsed", "bonusPending", "scrambleLeft", "skipLeft",
+            "game", "ended", "gamePublished", "targets", "mates", "trails", "lastOk",
+            "nextSendAt", "scrambleLeft", "skipLeft",
             "scramblePending", "skipPending",
         )
     }

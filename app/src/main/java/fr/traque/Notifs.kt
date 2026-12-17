@@ -20,16 +20,13 @@ object Notifs {
      */
     enum class Kind(val channel: String, val label: String, val pattern: LongArray) {
         POSITION("pos2", "Nouvelles positions", longArrayOf(0, 150, 120, 150)),          // 2 brèves
-        MESSAGE("msg2", "Messages des chasseurs", longArrayOf(0, 70)),                   // 1 très brève
-        INFO("info2", "Infos de partie (bonus, pouvoirs…)", longArrayOf(0, 350)),        // 1 moyenne
+        INFO("info2", "Infos de partie (début, pouvoirs…)", longArrayOf(0, 350)),        // 1 moyenne
         URGENT("urgent2", "Alertes importantes (hors zone, fin…)", longArrayOf(0, 500, 200, 500, 200, 500)), // 3 longues
     }
 
     const val ID_SERVICE = 1
     const val ID_RESUME = 6
     const val ID_END = 5
-    const val ID_MESSAGE = 4
-    const val ID_BONUS = 7
     const val ID_START = 3
 
     fun idFor(prefix: Int, key: String) = prefix * 1000 + (key.hashCode() and 0x3ff)
@@ -51,7 +48,7 @@ object Notifs {
             )
         }
         // anciens canaux des versions précédentes
-        listOf("alert", "position").forEach { runCatching { nm.deleteNotificationChannel(it) } }
+        listOf("alert", "position", "msg2").forEach { runCatching { nm.deleteNotificationChannel(it) } }
     }
 
     private fun openApp(ctx: Context) = PendingIntent.getActivity(

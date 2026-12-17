@@ -27,9 +27,9 @@ import kotlin.random.Random
 
 /**
  * Tourne en arrière-plan pendant la partie, pour la cible comme pour les chasseurs :
- *  - cible : envoie sa position à l'intervalle choisi (ou tout de suite en cas de bonus) ;
+ *  - cible : envoie sa position à l'intervalle choisi ;
  *  - chasseur : partage sa propre position, surveille la cible ;
- *  - tous : reçoivent les messages de la partie (positions, messages, bonus, fin).
+ *  - tous : reçoivent les messages de la partie (positions, pouvoirs, fin).
  */
 class GameService : Service() {
     companion object {
@@ -316,22 +316,6 @@ class GameService : Service() {
                 val pts = tr[from].orEmpty()
                 if (pts.lastOrNull() != (m.lat to m.lon)) store.trails = tr + (from to pts + (m.lat to m.lon))
             }
-            "chat" -> if (role == Store.ROLE_HUNTER) {
-                val c = Chat.fromJson(o)
-                store.chats = store.chats + c
-                if (!mine && !catchUp) Notifs.alert(this, Notifs.Kind.MESSAGE, Notifs.ID_MESSAGE, "💬 ${c.emoji} ${c.name}", c.text)
-            }
-            "bonus" -> {
-                store.bonusUsed = store.bonusUsed + 1
-                if (store.bonusUsed <= g.bonus) {
-                    if (role == Store.ROLE_TARGET) {
-                        store.bonusPending = true
-                        if (!catchUp) Notifs.alert(this, Notifs.Kind.INFO, Notifs.ID_BONUS, "⚡ Les chasseurs ont utilisé un bonus", "Votre position va être envoyée tout de suite !")
-                    } else if (!mine && !catchUp) {
-                        Notifs.alert(this, Notifs.Kind.INFO, Notifs.ID_BONUS, "⚡ $name a utilisé un bonus", "Nouvelle position des cibles dans un instant.")
-                    }
-                }
-            }
             "caught" -> {
                 val tid = o.optString("target")
                 val quit = o.optBoolean("quit", false)
@@ -372,7 +356,7 @@ class GameService : Service() {
                 store.updateTarget(store.deviceId, store.name, store.emoji) { it.copy(skippedAt = now) }
             }
         }
-        if (now >= g.firstPosAt && (store.bonusPending || now >= store.nextSendAt)) sendPosition(g)
+        if (now >= g.firstPosAt && now >= store.nextSendAt) sendPosition(g)
     }
 
     private fun sendPosition(g: Game) {
@@ -407,7 +391,6 @@ class GameService : Service() {
             store.lastOk = now
             store.error = null
             store.nextSendAt = now + g.intervalMs
-            store.bonusPending = false
             if (scramble) store.scramblePending = false
             if (alertOut) Notifs.alert(
                 this, Notifs.Kind.URGENT, Notifs.idFor(Notifs.P_OUT, store.deviceId),
