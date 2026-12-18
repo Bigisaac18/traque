@@ -8,6 +8,9 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Color
+import androidx.core.graphics.ColorUtils
+import android.graphics.drawable.RippleDrawable
+import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.Sensor
@@ -76,6 +79,11 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var hostRules: LinearLayout
     private lateinit var rulesSummary: TextView
     private lateinit var launchBtn: Button
+    private lateinit var advToggle: Button
+    private lateinit var advPanel: LinearLayout
+    private lateinit var zoneMapLabel: TextView
+    private lateinit var rulesMapSlot: FrameLayout
+    private lateinit var flagR0Row: View
     private lateinit var leaveBtn: Button
     private val termLabels = mutableListOf<Pair<TextView, (Terms) -> String>>()
     private var rulesMyLoc: MyLocationNewOverlay? = null
@@ -84,18 +92,18 @@ class MainActivity : Activity(), SensorEventListener {
 
     // partie
     private lateinit var gameView: View
+    private lateinit var cardTop: TextView
+    private lateinit var headline: TextView
     private lateinit var statusText: TextView
-    private lateinit var gameBatteryBtn: Button
+    private lateinit var moreText: TextView
+    private var detailsOpen = false
+    private lateinit var gameBatteryBtn: TextView
+    private lateinit var mainBtn: Button
+    private lateinit var fabTarget: View
     private lateinit var map: MapView
     private lateinit var compass: CompassView
     private var myLoc: MyLocationNewOverlay? = null
-    private lateinit var targetRow1: LinearLayout
-    private lateinit var targetRow2: LinearLayout
-    private lateinit var hunterRow1: LinearLayout
-    private lateinit var hunterRow2: LinearLayout
-    private lateinit var targetFocusBtn: Button
-    private lateinit var hunterCaughtBtn: Button
-    private lateinit var targetCaughtBtn: Button
+    private lateinit var powersRow: LinearLayout
     private lateinit var scrambleBtn: Button
     private lateinit var skipBtn: Button
     private var mapSig = ""
@@ -524,6 +532,7 @@ class MainActivity : Activity(), SensorEventListener {
         hostRules = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         hostRules.addView(label("Règles de la partie", 18f, top = 18, color = pal.text).apply { setTypeface(null, Typeface.BOLD) })
         val upd = { updateDraft() }
+        // --- l'essentiel ---
         hostRules.addView(choiceRow("Mode de jeu",
             listOf("🎯 Classique" to 0, "🧟 Zombie" to 1), { if (store.ruleZombie) 1 else 0 },
             { store.ruleZombie = it == 1 }, upd))
@@ -531,46 +540,66 @@ class MainActivity : Activity(), SensorEventListener {
             if (it.zombie) "Les survivants mordus deviennent zombies. Les zombies gagnent s'ils mordent tout le monde, les survivants s'ils tiennent jusqu'à la fin."
             else "Les chasseurs doivent attraper toutes les cibles avant la fin."
         })
-        hostRules.addView(choiceRow("Position envoyée toutes les (🎲 = au hasard, la même heure pour tous)",
+        hostRules.addView(choiceRow("Position envoyée toutes les (🎲 = au hasard)",
             listOf("2 min" to 202, "5 min" to 505, "10 min" to 1010, "🎲 2–6" to 206, "🎲 4–10" to 410),
             { store.ruleInterval * 100 + store.ruleIntervalMax },
             { store.ruleInterval = it / 100; store.ruleIntervalMax = it % 100 }, upd))
-        hostRules.addView(termLabel(choiceRow("",
-            listOf("Aucune" to 0, "5 min" to 5, "10 min" to 10, "15 min" to 15), { store.ruleHead }, { store.ruleHead = it }, upd)) {
-            "Avance des ${it.targets} avant la 1re position"
-        })
         hostRules.addView(choiceRow("Durée de la partie",
             listOf("Illimitée" to 0, "30 min" to 30, "1 h" to 60, "2 h" to 120, "3 h" to 180),
             { store.ruleDuration }, { store.ruleDuration = it }, upd))
-        hostRules.addView(choiceRow("Précision de la position envoyée",
-            listOf("Exacte" to 0, "±100 m" to 100, "±300 m" to 300), { store.ruleFuzz }, { store.ruleFuzz = it }, upd))
-        hostRules.addView(termLabel(choiceRow("",
-            listOf("Aucun" to 0, "1 de chaque" to 1, "2 de chaque" to 2), { store.rulePowers }, { store.rulePowers = it }, upd)) {
-            "Pouvoirs de chaque ${it.target} (brouiller / sauter un envoi)"
-        })
-        hostRules.addView(termLabel(choiceRow("",
-            listOf("Exacte" to 0, "±150 m" to 150, "±300 m" to 300), { store.ruleHunterFuzz }, { store.ruleHunterFuzz = it }, upd)) {
-            "Position des ${it.hunters} vue par les ${it.targets} (à chaque envoi)"
-        })
-        hostRules.addView(termLabel(choiceRow("",
-            listOf("Non" to 0, "10 min" to 10, "15 min" to 15, "30 min" to 30), { store.ruleFlag }, { store.ruleFlag = it }, upd)) {
-            "🚩 Drapeaux pour les ${it.targets} : un nouveau toutes les"
-        })
-        hostRules.addView(choiceRow("🚩 Cercle de flou au départ (drapeaux)",
-            listOf("300 m" to 300, "600 m" to 600, "1 km" to 1000), { store.ruleFlagR0 }, { store.ruleFlagR0 = it }, upd))
-        hostRules.addView(termLabel(label("", 12f, top = 4)) {
-            "Chaque ${it.target} reçoit un drapeau à atteindre avant l'arrivée du suivant (visible par elle seule). " +
-                "Sa position est envoyée floue (cercle choisi ci-dessous). Drapeau manqué : le cercle perd un tiers de sa taille de départ " +
-                "(ex. 600 → 400 → 200 → exact). Drapeau atteint : il regagne un tiers."
-        })
         hostRules.addView(choiceRow("Zone de jeu (rayon)",
             listOf("Aucune" to 0, "500 m" to 500, "1 km" to 1000, "2 km" to 2000, "5 km" to 5000),
             { store.ruleZone }, { store.ruleZone = it }, { updateDraft(); drawRulesZone(fit = true) }))
-        hostRules.addView(choiceRow("⭕ Zone qui rétrécit (battle royale) : rayon final",
+        zoneMapLabel = label("Touchez la carte pour placer le centre de la zone (par défaut : votre position).", 12f, top = 6)
+        hostRules.addView(zoneMapLabel)
+        rulesMapSlot = FrameLayout(this)
+        hostRules.addView(rulesMapSlot)
+
+        // --- options avancées, repliées par défaut ---
+        val adv = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        advToggle = Button(this).apply {
+            isAllCaps = false
+            textSize = 15f
+            setTextColor(pal.text)
+            background = rounded(pal.chip, 14)
+            stateListAnimator = null
+            setOnClickListener {
+                adv.visibility = if (adv.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                refresh()
+            }
+            layoutParams = LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(16) }
+        }
+        advPanel = adv
+        hostRules.addView(advToggle)
+        adv.addView(termLabel(choiceRow("",
+            listOf("Aucune" to 0, "5 min" to 5, "10 min" to 10, "15 min" to 15), { store.ruleHead }, { store.ruleHead = it }, upd)) {
+            "⏳ Avance des ${it.targets} avant la 1re position"
+        })
+        adv.addView(choiceRow("🎯 Précision de la position envoyée",
+            listOf("Exacte" to 0, "±100 m" to 100, "±300 m" to 300), { store.ruleFuzz }, { store.ruleFuzz = it }, upd))
+        adv.addView(termLabel(choiceRow("",
+            listOf("Exacte" to 0, "±150 m" to 150, "±300 m" to 300), { store.ruleHunterFuzz }, { store.ruleHunterFuzz = it }, upd)) {
+            "👀 Position des ${it.hunters} vue par les ${it.targets}"
+        })
+        adv.addView(termLabel(choiceRow("",
+            listOf("Aucun" to 0, "1 de chaque" to 1, "2 de chaque" to 2), { store.rulePowers }, { store.rulePowers = it }, upd)) {
+            "🌫 Pouvoirs de chaque ${it.target} (brouiller / sauter un envoi)"
+        })
+        adv.addView(choiceRow("⭕ Zone qui rétrécit (battle royale) : rayon final",
             listOf("Non" to 0, "50 %" to 50, "25 %" to 25, "10 %" to 10), { store.ruleShrink }, { store.ruleShrink = it }, upd))
-        hostRules.addView(label("La zone rétrécit en 5 fois pendant la partie (il faut une zone et une durée). " +
-            "La prochaine zone est affichée en pointillés.", 12f, top = 4))
-        hostRules.addView(label("Touchez la carte pour placer le centre de la zone (par défaut : votre position).", 12f, top = 6))
+        adv.addView(label("Rétrécit en 5 fois pendant la partie (il faut une zone et une durée).", 12f, top = 4))
+        adv.addView(termLabel(choiceRow("",
+            listOf("Non" to 0, "10 min" to 10, "15 min" to 15, "30 min" to 30), { store.ruleFlag }, { store.ruleFlag = it }, upd)) {
+            "🚩 Drapeaux : un nouveau toutes les"
+        })
+        flagR0Row = choiceRow("🚩 Cercle de flou au départ",
+            listOf("300 m" to 300, "600 m" to 600, "1 km" to 1000), { store.ruleFlagR0 }, { store.ruleFlagR0 = it }, upd)
+        adv.addView(flagR0Row)
+        adv.addView(termLabel(label("", 12f, top = 4)) {
+            "Chaque ${it.target} doit atteindre son drapeau avant l'arrivée du suivant. Raté : son cercle de flou perd " +
+                "un tiers (600 → 400 → 200 → exact). Atteint : il regagne un tiers."
+        })
+        hostRules.addView(adv)
 
         rulesMap = MapUi.newMap(this, store.mapStyle, pal.dark)
         rulesMap.overlays.add(MapEventsOverlay(object : MapEventsReceiver {
@@ -583,7 +612,7 @@ class MainActivity : Activity(), SensorEventListener {
             override fun longPressHelper(p: GeoPoint) = false
         }))
         rulesMap.setOnTouchListener { v, _ -> v.parent.requestDisallowInterceptTouchEvent(true); false }
-        hostRules.addView(rulesMap, LinearLayout.LayoutParams(-1, dp(300)).apply { topMargin = dp(4) })
+        rulesMapSlot.addView(rulesMap, FrameLayout.LayoutParams(-1, dp(260)).apply { topMargin = dp(4) })
         col.addView(hostRules)
 
         col.addView(termLabel(Switch(this).apply {
@@ -592,11 +621,26 @@ class MainActivity : Activity(), SensorEventListener {
             setPadding(0, dp(16), 0, 0)
             setOnCheckedChangeListener { _, c -> store.eco = c }
         }) { "Mode économie de batterie si je suis ${it.target} (position parfois moins précise)" })
-        launchBtn = bigButton("🚀  Lancer la partie", pal.red) { onLaunchClicked() }
-        col.addView(launchBtn)
-        leaveBtn = bigButton("Quitter le salon", pal.grey) { leaveLobby() }
-        col.addView(leaveBtn)
-        return ScrollView(this).apply { addView(col) }
+        // boutons toujours visibles en bas de l'écran
+        leaveBtn = bigButton("Quitter", pal.grey) { leaveLobby() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(56), 1f).apply { marginEnd = dp(8) }
+        }
+        launchBtn = bigButton("🚀  Lancer la partie", pal.red) { onLaunchClicked() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(56), 2f)
+        }
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(pal.bg)
+            setPadding(dp(16), dp(8), dp(16), dp(10))
+            elevation = dp(8).toFloat()
+            addView(leaveBtn)
+            addView(launchBtn)
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(ScrollView(this@MainActivity).apply { addView(col) }, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(bottom)
+        }
     }
 
     /** La partie que prépare l'organisateur, avec les règles choisies. */
@@ -703,7 +747,24 @@ class MainActivity : Activity(), SensorEventListener {
         rulesSummary.visibility = if (g != null && !host) View.VISIBLE else View.GONE
         if (g != null && !host) rulesSummary.text = rulesText(g)
         launchBtn.visibility = if (g != null && host) View.VISIBLE else View.GONE
-        leaveBtn.text = if (host) "Annuler la partie" else "Quitter le salon"
+        leaveBtn.text = if (host) "Annuler" else "Quitter le salon"
+        val zoneOn = store.ruleZone > 0
+        zoneMapLabel.visibility = if (zoneOn) View.VISIBLE else View.GONE
+        rulesMapSlot.visibility = if (zoneOn) View.VISIBLE else View.GONE
+        flagR0Row.visibility = if (store.ruleFlag > 0) View.VISIBLE else View.GONE
+        // résumé des options avancées actives, sur le bouton qui les déplie
+        val on = buildList {
+            if (store.ruleHead > 0) add("avance ${store.ruleHead} min")
+            if (store.ruleFuzz > 0) add("flou ±${store.ruleFuzz} m")
+            if (store.rulePowers > 0) add("pouvoirs")
+            if (store.ruleShrink > 0) add("battle royale")
+            if (store.ruleFlag > 0) add("drapeaux")
+        }
+        val open = advPanel.visibility == View.VISIBLE
+        advToggle.text = (if (open) "⚙  Options avancées  ▴" else "⚙  Options avancées  ▾") +
+            if (!open && on.isNotEmpty()) "\n" + on.joinToString(" · ") else ""
+        advToggle.textSize = if (!open && on.isNotEmpty()) 13f else 15f
+        advToggle.layoutParams.height = dp(if (!open && on.isNotEmpty()) 60 else 52)
     }
 
     private fun onLaunchClicked() {
@@ -781,29 +842,61 @@ class MainActivity : Activity(), SensorEventListener {
 
     // ---------------- partie ----------------
 
+    /** Bouton rond posé sur la carte. */
+    private fun fab(icon: String, hint: String, onClick: () -> Unit) = TextView(this).apply {
+        text = icon
+        textSize = 19f
+        gravity = Gravity.CENTER
+        setTextColor(pal.text)
+        background = RippleDrawable(
+            ColorStateList.valueOf(Color.argb(50, 128, 128, 128)),
+            GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(pal.surface) }, null,
+        )
+        elevation = dp(6).toFloat()
+        contentDescription = hint
+        setOnClickListener { onClick() }
+        setOnLongClickListener { toast(hint); true }
+        layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { topMargin = dp(10) }
+    }
+
     private fun buildGame(): View {
-        val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        statusText = TextView(this).apply {
-            textSize = 14f
-            setTextColor(Color.WHITE)
-            setBackgroundColor(pal.bar)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            setLineSpacing(0f, 1.2f)
-            setOnClickListener { showRulesDialog() }
+        val root = FrameLayout(this)
+        map = MapUi.newMap(this, store.mapStyle, pal.dark)
+        root.addView(map)
+
+        // --- carte d'infos flottante en haut ---
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(10), dp(10), 0)
         }
-        v.addView(statusText)
-        gameBatteryBtn = Button(this).apply {
-            text = "⚠ Autoriser le fonctionnement en arrière-plan"
-            isAllCaps = false
-            setTextColor(Color.WHITE)
-            background = rounded(pal.orange, 0)
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(ColorUtils.setAlphaComponent(pal.surface, 245))
+                cornerRadius = dp(22).toFloat()
+            }
+            elevation = dp(8).toFloat()
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setOnClickListener { detailsOpen = !detailsOpen; refresh() }
+        }
+        cardTop = textView("", 12.5f, pal.sub)
+        card.addView(cardTop)
+        headline = textView("", 19f, pal.text, bold = true).apply { setPadding(0, dp(3), 0, dp(2)) }
+        card.addView(headline)
+        statusText = textView("", 14f, pal.text).apply {
+            setLineSpacing(0f, 1.2f)
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        card.addView(statusText)
+        moreText = textView("", 12.5f, pal.sub, bold = true).apply { setPadding(0, dp(4), 0, 0) }
+        card.addView(moreText)
+        gameBatteryBtn = textView("⚠  Autoriser le fonctionnement en arrière-plan", 13f, Color.WHITE, bold = true).apply {
+            background = rounded(pal.orange, 12)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
             setOnClickListener { askIgnoreBattery() }
         }
-        v.addView(gameBatteryBtn, LinearLayout.LayoutParams(-1, -2))
-
-        val mapBox = FrameLayout(this)
-        map = MapUi.newMap(this, store.mapStyle, pal.dark)
-        mapBox.addView(map)
+        card.addView(gameBatteryBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        top.addView(card)
         compass = CompassView(this, pal).apply {
             setOnClickListener {
                 val f = store.flag
@@ -811,35 +904,42 @@ class MainActivity : Activity(), SensorEventListener {
                 else centerOnTarget(cycle = false)
             }
         }
-        mapBox.addView(compass, FrameLayout.LayoutParams(dp(84), dp(98), Gravity.TOP or Gravity.END).apply {
-            setMargins(0, dp(10), dp(10), 0)
-        })
-        v.addView(mapBox, LinearLayout.LayoutParams(-1, 0, 1f))
+        top.addView(compass, LinearLayout.LayoutParams(dp(76), dp(88)).apply { gravity = Gravity.END; topMargin = dp(10) })
+        root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
-        val menu = { smallButton("⋯", pal.slate) { showMenu() }.apply { textSize = 20f } }
-        targetRow1 = hRow(
-            smallButton("📍 Moi", pal.blue) { centerOnMe() },
-            smallButton("⭕ Zone", pal.orange) { centerOnZone() },
-            smallButton("✋ Attrapé·e", pal.red) { caughtAsTarget() }.also { targetCaughtBtn = it },
-            menu(),
-        )
+        // --- boutons ronds à droite + action principale en bas ---
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(12), dp(22)) // laisse voir le crédit OpenStreetMap
+        }
+        val fabs = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fabTarget = fab("🎯", "Centrer sur la cible (toucher encore : la suivante)") { centerOnTarget(cycle = true) }
+        fabs.addView(fabTarget)
+        fabs.addView(fab("📍", "Ma position") { centerOnMe() })
+        fabs.addView(fab("⭕", "Zone de jeu") { centerOnZone() })
+        fabs.addView(fab("⋯", "Menu") { showMenu() })
+        bottom.addView(fabs, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END; bottomMargin = dp(12) })
+
         scrambleBtn = smallButton("🌫 Brouiller", pal.slate) { useScramble() }
         skipBtn = smallButton("🙈 Sauter un envoi", pal.slate) { useSkip() }
-        targetRow2 = hRow(scrambleBtn, skipBtn)
-        hunterRow1 = hRow(
-            smallButton("🎯 Cible", pal.red) { centerOnTarget(cycle = true) }.also { targetFocusBtn = it },
-            smallButton("📍 Moi", pal.blue) { centerOnMe() },
-            smallButton("⭕ Zone", pal.orange) { centerOnZone() },
-            menu(),
-        )
-        hunterCaughtBtn = smallButton("✋ Attrapé !", pal.red) { caughtAsHunter() }
-        hunterRow2 = hRow(hunterCaughtBtn)
-        listOf(targetRow2, targetRow1, hunterRow2, hunterRow1).forEach {
-            it.setBackgroundColor(pal.bg)
-            v.addView(it)
+        powersRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            isBaselineAligned = false
+            addView(scrambleBtn)
+            addView(skipBtn)
         }
-        v.setPadding(0, 0, 0, dp(4))
-        return v
+        listOf(scrambleBtn, skipBtn).forEach { it.elevation = dp(4).toFloat() }
+        bottom.addView(powersRow)
+        mainBtn = bigButton("✋ Attrapé !", pal.red) {
+            if (store.role == Store.ROLE_TARGET) caughtAsTarget() else caughtAsHunter()
+        }.apply {
+            textSize = 18f
+            elevation = dp(6).toFloat()
+            layoutParams = LinearLayout.LayoutParams(-1, dp(60)).apply { topMargin = dp(6) }
+        }
+        bottom.addView(mainBtn)
+        root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        return root
     }
 
     private fun SpannableStringBuilder.colored(text: String, color: Int, bold: Boolean = true): SpannableStringBuilder {
@@ -850,8 +950,9 @@ class MainActivity : Activity(), SensorEventListener {
         return this
     }
 
-    private fun light(c: Int): Int = Color.rgb(
-        (Color.red(c) + 255 * 2) / 3, (Color.green(c) + 255 * 2) / 3, (Color.blue(c) + 255 * 2) / 3
+    /** Couleur lisible sur la carte d'infos (plus claire en thème sombre). */
+    private fun light(c: Int): Int = if (!pal.dark) c else Color.rgb(
+        (Color.red(c) + 255) / 2, (Color.green(c) + 255) / 2, (Color.blue(c) + 255) / 2
     )
 
     private fun mmss(ms: Long): String {
@@ -864,118 +965,114 @@ class MainActivity : Activity(), SensorEventListener {
         val g = store.game
         val now = System.currentTimeMillis()
         val targets = store.targets
-        val sb = SpannableStringBuilder()
-
         val tm = Terms.of(g)
-        if (role == Store.ROLE_TARGET) {
-            sb.append("${tm.targetIcon} ${store.emoji} ${store.name} · ${tm.target} · partie ${store.code}")
-            if (g == null) sb.append("\nEn attente que la partie soit lancée…")
-            else {
-                if (now < g.firstPosAt) {
-                    sb.append("\n⏳ Avance : ").colored(mmss(g.firstPosAt - now), light(pal.orange))
-                        .append(" avant votre 1re position. Fuyez !")
-                } else {
-                    sb.append("\n📡 ")
-                    appendNextPing(sb, g, now)
-                    if (store.lastOk > 0) sb.append(" · dernier à ${Notifs.hhmm(store.lastOk)}")
-                }
-                if (store.scramblePending) sb.append("\n🌫 Votre prochaine position sera brouillée")
-                if (store.skipPending) sb.append("\n🙈 Votre prochain envoi sera sauté")
-                timeLeft(g)?.let { sb.append("\n⏱ $it") }
-                if (g.flagMin > 0) {
-                    val k = g.flagIndex(now)
-                    val f = store.flag
-                    sb.append("\n🚩 ")
-                    when {
-                        k < 0 -> sb.append("1er drapeau à ${Notifs.hhmm(g.flagTime(0))}")
-                        store.flagReached || f == null -> sb.append("Drapeau atteint ✓ · prochain à ${Notifs.hhmm(g.flagTime(k + 1))}")
-                        else -> {
-                            sb.append("Drapeau")
-                            myLoc?.myLocation?.let { me -> sb.append(" à ").colored(Notifs.km(distanceM(me.latitude, me.longitude, f.first, f.second)), Color.WHITE) }
-                            val left = g.flagTime(k + 1) - now
-                            sb.append(" · reste ").colored(mmss(left), light(if (left < 3 * 60_000) pal.red else pal.orange))
-                        }
-                    }
-                    val c = store.flagCircle(g)
-                    sb.append("\n🔵 Votre cercle : ").colored(if (c > 0) "±$c m" else "exact !", light(if (c < g.flagR0 / 2) pal.red else pal.orange))
-                    targets[store.deviceId]?.flags?.takeIf { it > 0 }?.let { sb.append(" · 🚩 $it atteint${if (it > 1) "s" else ""}") }
-                }
-                appendZone(sb, g, now)
-                // les chasseurs, tels qu'ils étaient à mon dernier envoi
-                val seen = store.seenHunters
-                if (store.seenAt > 0) {
-                    sb.append("\n👀 ")
-                    if (seen.isEmpty()) sb.append("Aucun ${tm.hunter} repéré à ${Notifs.hhmm(store.seenAt)}")
-                    else {
-                        sb.append("${seen.size} ${if (seen.size > 1) tm.hunters else tm.hunter} vu${if (seen.size > 1) "s" else ""} à ${Notifs.hhmm(store.seenAt)}")
-                        val mine = targets[store.deviceId]?.last
-                        if (mine != null) seen.values.minOfOrNull { distanceM(mine.lat, mine.lon, it.lat, it.lon) }?.let {
-                            sb.append(" · le plus proche à ~").colored(Notifs.km(it), light(if (it < 300) pal.red else pal.orange))
-                        }
-                    }
-                } else if (now >= g.firstPosAt) sb.append("\n👀 Vous verrez les ${tm.hunters} à chaque envoi de votre position")
-                val others = targets.values.count { it.id != store.deviceId && !it.caught }
-                if (others > 0) sb.append("\n👥 $others autre${if (others > 1) "s" else ""} ${if (others > 1) tm.targets else tm.target} en jeu")
-                if (targets[store.deviceId]?.last?.outOfZone == true)
-                    sb.append("\n").colored("⚠ VOUS ÊTES HORS ZONE ! Les ${tm.hunters} le savent.", light(pal.orange))
-            }
-        } else {
-            sb.append("${tm.hunterIcon} ${store.emoji} ${store.name} · ${tm.hunter} · partie ${store.code}")
-            if (g == null) sb.append("\nEn attente du lancement de la partie…")
-            else {
-                if (now < g.firstPosAt) {
-                    sb.append("\n⏳ Les ${tm.targets} ont de l'avance : 1re position dans ")
-                        .colored(mmss(g.firstPosAt - now), light(pal.orange))
-                }
-                if (targets.isEmpty()) sb.append("\n${tm.targetIcon} Aucun·e ${tm.target} encore connecté·e")
-                if (tm.zombie) {
-                    val alive = targets.values.count { !it.caught }
-                    val bit = targets.values.count { it.caught && !it.caughtBy.isNullOrEmpty() }
-                    sb.append("\n🧍 $alive survivant${if (alive > 1) "s" else ""} · 🧟 $bit mordu${if (bit > 1) "s" else ""}")
-                }
-                for (t in targets.values.sortedBy { it.caught }) {
-                    sb.append("\n").colored("${t.emoji} ${t.name}", light(Palette.targetColor(t.id)))
-                    val p = t.last
-                    when {
-                        t.caught -> sb.append(if (t.caughtBy.isNullOrEmpty()) " · a abandonné" else " · ${if (tm.zombie) "🧟" else "✋"} ${tm.caught} par ${t.caughtBy}")
-                        p == null -> sb.append(" · pas encore de position")
-                        else -> {
-                            sb.append(" · ${Notifs.hhmm(p.fixTime)} (${Notifs.ago(p.fixTime)}) · ±${p.accuracy.toInt()} m")
-                            if (p.battery >= 0) sb.append(" · 🔋${p.battery} %")
-                            distanceTo(p)?.let { sb.append(" · ${Notifs.km(it)}") }
-                            if (p.scrambled) sb.append(" · 🌫 brouillée")
-                            if (t.flags > 0) sb.append(" · 🚩${t.flags}")
-                            if (p.outOfZone) sb.append(" · ").colored("HORS ZONE", light(pal.orange))
-                            val ref = maxOf(p.sent, t.skippedAt)
-                            val dueK = g.slotIndex(now - 10 * 60_000)
-                            if (dueK >= 0 && ref < g.slotTime(dueK) - 60_000)
-                                sb.append(" · ").colored("⚠ pas de nouvelles depuis ${Notifs.durationText(now - ref)}", light(pal.orange))
-                        }
-                    }
-                }
-                if (now >= g.firstPosAt) {
-                    sb.append("\n📡 ")
-                    appendNextPing(sb, g, now)
-                }
-                timeLeft(g)?.let { sb.append(if (now >= g.firstPosAt) " · $it" else "\n⏱ $it") }
-                appendZone(sb, g, now)
-            }
-        }
-        store.error?.let { sb.append("\n").colored("⚠ $it", light(pal.orange)) }
-        statusText.text = sb
-
         val isTarget = role == Store.ROLE_TARGET
-        targetRow1.visibility = if (isTarget) View.VISIBLE else View.GONE
-        targetRow2.visibility = if (isTarget && (g?.powers ?: 0) > 0) View.VISIBLE else View.GONE
-        hunterCaughtBtn.text = tm.caughtBtnHunter
-        targetCaughtBtn.text = tm.caughtBtnTarget
-        targetFocusBtn.text = "${tm.targetIcon} ${tm.target.replaceFirstChar { it.uppercase() }}"
-        hunterRow1.visibility = if (!isTarget) View.VISIBLE else View.GONE
-        hunterRow2.visibility = hunterRow1.visibility
+        val hl = SpannableStringBuilder()
+        val sb = SpannableStringBuilder()
+        fun line() = if (sb.isNotEmpty()) sb.append("\n") else sb
+
+        cardTop.text = "${if (isTarget) tm.targetIcon else tm.hunterIcon} ${store.emoji} ${store.name} · " +
+            "${(if (isTarget) tm.target else tm.hunter).replaceFirstChar { it.uppercase() }} · partie ${store.code}" +
+            (g?.let { timeLeft(it) }?.let { "  ·  ⏱ $it" } ?: "")
+
+        if (g == null) hl.append("En attente du lancement…")
+        else if (isTarget) {
+            val out = targets[store.deviceId]?.last?.outOfZone == true
+            when {
+                out -> hl.colored("⚠ Vous êtes hors zone !", light(pal.orange))
+                now < g.firstPosAt -> hl.append("⏳ Fuyez ! 1re position dans ").colored(mmss(g.firstPosAt - now), light(pal.orange))
+                else -> { hl.append("📡 "); appendNextPing(hl, g, now) }
+            }
+            if (store.lastOk > 0) line().append("📤 Dernier envoi à ${Notifs.hhmm(store.lastOk)}")
+            if (out) line().append("Les ${tm.hunters} le savent : revenez dans la zone.")
+            if (store.scramblePending) line().append("🌫 Votre prochaine position sera brouillée")
+            if (store.skipPending) line().append("🙈 Votre prochain envoi sera sauté")
+            if (g.flagMin > 0) {
+                val k = g.flagIndex(now)
+                val f = store.flag
+                line().append("🚩 ")
+                when {
+                    k < 0 -> sb.append("1er drapeau à ${Notifs.hhmm(g.flagTime(0))}")
+                    store.flagReached || f == null -> sb.append("Drapeau atteint ✓ · prochain à ${Notifs.hhmm(g.flagTime(k + 1))}")
+                    else -> {
+                        sb.append("Drapeau")
+                        myLoc?.myLocation?.let { me -> sb.append(" à ").colored(Notifs.km(distanceM(me.latitude, me.longitude, f.first, f.second)), pal.text) }
+                        val left = g.flagTime(k + 1) - now
+                        sb.append(" · reste ").colored(mmss(left), light(if (left < 3 * 60_000) pal.red else pal.orange))
+                    }
+                }
+                val c = store.flagCircle(g)
+                line().append("🔵 Votre cercle : ").colored(if (c > 0) "±$c m" else "exact !", light(if (c < g.flagR0 / 2) pal.red else pal.orange))
+                targets[store.deviceId]?.flags?.takeIf { it > 0 }?.let { sb.append(" · 🚩 $it atteint${if (it > 1) "s" else ""}") }
+            }
+            // les chasseurs, tels qu'ils étaient à mon dernier envoi
+            val seen = store.seenHunters
+            if (store.seenAt > 0) {
+                line().append("👀 ")
+                if (seen.isEmpty()) sb.append("Aucun ${tm.hunter} repéré à ${Notifs.hhmm(store.seenAt)}")
+                else {
+                    sb.append("${seen.size} ${if (seen.size > 1) tm.hunters else tm.hunter} vu${if (seen.size > 1) "s" else ""} à ${Notifs.hhmm(store.seenAt)}")
+                    val mine = targets[store.deviceId]?.last
+                    if (mine != null) seen.values.minOfOrNull { distanceM(mine.lat, mine.lon, it.lat, it.lon) }?.let {
+                        sb.append(" · le plus proche à ~").colored(Notifs.km(it), light(if (it < 300) pal.red else pal.orange))
+                    }
+                }
+            } else if (now >= g.firstPosAt) line().append("👀 Vous verrez les ${tm.hunters} à chaque envoi")
+            appendZone(sb, g, now)
+            val others = targets.values.count { it.id != store.deviceId && !it.caught }
+            if (others > 0) line().append("👥 $others autre${if (others > 1) "s" else ""} ${if (others > 1) tm.targets else tm.target} en jeu")
+        } else {
+            if (now < g.firstPosAt) hl.append("⏳ Avance des ${tm.targets} : ").colored(mmss(g.firstPosAt - now), light(pal.orange))
+            else { hl.append("📡 "); appendNextPing(hl, g, now) }
+            if (targets.isEmpty()) line().append("${tm.targetIcon} Aucun·e ${tm.target} encore connecté·e")
+            if (tm.zombie) {
+                val alive = targets.values.count { !it.caught }
+                val bit = targets.values.count { it.caught && !it.caughtBy.isNullOrEmpty() }
+                line().append("🧍 $alive survivant${if (alive > 1) "s" else ""} · 🧟 $bit mordu${if (bit > 1) "s" else ""}")
+            }
+            for (t in targets.values.sortedBy { it.caught }) {
+                line().colored("${t.emoji} ${t.name}", light(Palette.targetColor(t.id)))
+                val p = t.last
+                when {
+                    t.caught -> sb.append(if (t.caughtBy.isNullOrEmpty()) " · a abandonné" else " · ${if (tm.zombie) "🧟" else "✋"} ${tm.caught} par ${t.caughtBy}")
+                    p == null -> sb.append(" · pas encore de position")
+                    else -> {
+                        sb.append(" · ${Notifs.ago(p.fixTime)}")
+                        distanceTo(p)?.let { sb.append(" · ").colored(Notifs.km(it), pal.text) }
+                        sb.append(" · ±${p.accuracy.toInt()} m")
+                        if (p.battery >= 0) sb.append(" · 🔋${p.battery} %")
+                        if (p.scrambled) sb.append(" · 🌫")
+                        if (t.flags > 0) sb.append(" · 🚩${t.flags}")
+                        if (p.outOfZone) sb.append(" · ").colored("HORS ZONE", light(pal.orange))
+                        val ref = maxOf(p.sent, t.skippedAt)
+                        val dueK = g.slotIndex(now - 10 * 60_000)
+                        if (dueK >= 0 && ref < g.slotTime(dueK) - 60_000)
+                            sb.append(" · ").colored("⚠ muet depuis ${Notifs.durationText(now - ref)}", light(pal.orange))
+                    }
+                }
+            }
+            appendZone(sb, g, now)
+        }
+        store.error?.let { line().colored("⚠ $it", light(pal.orange)) }
+        headline.text = hl
+        statusText.text = sb
+        statusText.visibility = if (sb.isEmpty()) View.GONE else View.VISIBLE
+        // détails repliés : 3 lignes, toucher la carte pour tout voir
+        val lines = sb.count { it == '\n' } + 1
+        val folded = !detailsOpen && lines > 3
+        statusText.maxLines = if (folded) 3 else Int.MAX_VALUE
+        moreText.visibility = if (lines > 3) View.VISIBLE else View.GONE
+        moreText.text = if (folded) "▾ Plus de détails" else "▴ Moins"
+
+        val powers = isTarget && (g?.powers ?: 0) > 0
+        powersRow.visibility = if (powers) View.VISIBLE else View.GONE
+        fabTarget.visibility = if (isTarget) View.GONE else View.VISIBLE
+        (fabTarget as TextView).text = tm.targetIcon
+        mainBtn.text = if (isTarget) tm.caughtBtnTarget else tm.caughtBtnHunter
         scrambleBtn.text = "🌫 Brouiller (${store.scrambleLeft})"
-        scrambleBtn.alpha = if (store.scrambleLeft > 0 && !store.scramblePending) 1f else 0.45f
+        scrambleBtn.alpha = if (store.scrambleLeft > 0 && !store.scramblePending) 1f else 0.5f
         skipBtn.text = "🙈 Sauter un envoi (${store.skipLeft})"
-        skipBtn.alpha = if (store.skipLeft > 0 && !store.skipPending) 1f else 0.45f
+        skipBtn.alpha = if (store.skipLeft > 0 && !store.skipPending) 1f else 0.5f
 
         MapUi.applyStyle(map, store.mapStyle, pal.dark)
         renderMap()
@@ -988,17 +1085,18 @@ class MainActivity : Activity(), SensorEventListener {
         when {
             // la cible ne sait pas quand sa position part : effet de surprise
             store.role == Store.ROLE_TARGET -> sb.append("Prochain envoi : ").colored("surprise 🎲", light(pal.orange))
-            a == b && a > now -> sb.append("Prochaine position dans ").colored(mmss(a - now), Color.WHITE)
+            a == b && a > now -> sb.append("Prochaine position dans ").colored(mmss(a - now), light(pal.red))
             a == b -> sb.append("Positions en cours d'envoi…")
-            now < a -> sb.append("Prochaine position entre ").colored("${Notifs.hhmm(a)} et ${Notifs.hhmm(b)}", Color.WHITE)
-            else -> sb.append("Prochaine position ").colored("d'un instant à l'autre", light(pal.orange)).append(" (avant ${Notifs.hhmm(b)})")
+            now < a -> sb.append("Prochaine : ").colored("${Notifs.hhmm(a)} – ${Notifs.hhmm(b)}", light(pal.red))
+            else -> sb.append("Prochaine : ").colored("imminente", light(pal.orange)).append(" (avant ${Notifs.hhmm(b)})")
         }
     }
 
     private fun appendZone(sb: SpannableStringBuilder, g: Game, now: Long) {
         if (!g.shrinks || now < g.start) return
         val nz = g.nextZone(now)
-        sb.append("\n⭕ ")
+        if (sb.isNotEmpty()) sb.append("\n")
+        sb.append("⭕ ")
         if (nz == null) sb.append("Zone finale (${Notifs.km(g.zoneAt(now)!!.radius.toDouble())})")
         else sb.append("La zone rétrécit dans ").colored(mmss(nz.first - now), light(if (nz.first - now < 120_000) pal.red else pal.orange))
             .append(" → ${Notifs.km(nz.second.radius.toDouble())}")

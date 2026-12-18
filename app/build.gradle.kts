@@ -11,8 +11,8 @@ android {
         applicationId = "fr.traque"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "4.4"
+        versionCode = 12
+        versionName = "5.0"
     }
     // Clé de signature fixe, gardée dans le projet : chaque nouvelle version
     // s'installe par-dessus l'ancienne, sans désinstaller.
