@@ -23,13 +23,11 @@ fun offsetM(lat: Double, lon: Double, dist: Double, bearing: Double): Pair<Doubl
 fun randomInCircle(lat: Double, lon: Double, r: Double, rnd: java.util.Random = java.util.Random()): Pair<Double, Double> =
     offsetM(lat, lon, Math.sqrt(rnd.nextDouble()) * r, rnd.nextDouble() * 2 * Math.PI)
 
-/** Rayon du cercle de flou d'une cible qui n'a pas encore atteint son drapeau. */
-fun flagRadius(g: Game, flagSince: Long, now: Long): Int {
-    if (g.flagMin <= 0 || flagSince <= 0) return 0
-    val since = maxOf(flagSince, g.firstPosAt)
-    val f = 1.0 - (now - since).toDouble() / (g.flagMin * 60_000.0)
-    return (Game.FLAG_R0 * f.coerceIn(0.0, 1.0)).toInt()
-}
+/** Cercle de flou après [level] pénalités : −33 % par drapeau manqué (600 → 400 → 267 → 178 m…). */
+fun flagCircle(level: Int): Int = Math.round(Game.FLAG_R0 * Math.pow(2 / 3.0, level.coerceAtLeast(0).toDouble())).toInt()
+
+/** Niveau de pénalité après un drapeau manqué (+1) ou atteint (−1, retour au cercle d'avant). */
+fun flagLevelAfter(level: Int, reached: Boolean): Int = if (reached) maxOf(0, level - 1) else level + 1
 
 /** Nombre « au hasard » dans [0, 1) mais identique sur tous les téléphones pour une même graine (splitmix64). */
 fun seeded(seed: Long): Double {
@@ -64,7 +62,7 @@ data class Game(
     val intervalMax: Int = intervalMin,     // > intervalMin : envois à intervalle aléatoire
     val shrinkPct: Int = 0,                 // battle royale : rayon final en % (0 = zone fixe)
     val hunterFuzzM: Int = 0,               // flou des chasseurs vus par les cibles
-    val flagMin: Int = 0,                   // drapeaux : minutes pour que le cercle devienne exact (0 = sans)
+    val flagMin: Int = 0,                   // drapeaux : un nouveau toutes les flagMin minutes (0 = sans)
 ) {
     /** start = 0 : la partie est encore dans le salon d'attente. */
     val started get() = start > 0
@@ -111,6 +109,14 @@ data class Game(
         val last = slotTime(k)
         return last + intervalMin * 60_000L to last + maxOf(intervalMax, intervalMin) * 60_000L
     }
+
+    // ---- drapeaux : un nouveau pour chaque cible toutes les flagMin minutes (en même temps pour tous) ----
+
+    /** N° du drapeau en cours à [t] (-1 avant le premier). */
+    fun flagIndex(t: Long): Int = if (flagMin <= 0 || t < firstPosAt) -1 else ((t - firstPosAt) / (flagMin * 60_000L)).toInt()
+
+    /** Heure d'apparition du drapeau n° k (= heure limite du drapeau k-1). */
+    fun flagTime(k: Int): Long = firstPosAt + k * flagMin * 60_000L
 
     // ---- battle royale : la zone rétrécit par paliers ----
 
@@ -165,8 +171,10 @@ data class Game(
         const val MODE_CLASSIC = "classic"
         const val MODE_ZOMBIE = "zombie"
         const val SHRINK_STAGES = 5
-        /** Rayon du cercle d'une cible juste après avoir atteint un drapeau. */
+        /** Cercle de flou d'une cible au départ (et au maximum) en mode drapeaux. */
         const val FLAG_R0 = 600
+        /** Pénalité d'un drapeau manqué : le cercle perd un tiers. */
+        const val FLAG_PENALTY_PCT = 33
         /** Distance à laquelle un drapeau est atteint. */
         const val FLAG_REACH = 40
     }

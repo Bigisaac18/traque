@@ -62,11 +62,19 @@ class ScheduleTest {
         assertEquals(g.zoneForStage(2), Game.fromJson(g.toJson()).zoneForStage(2))
     }
 
-    @Test fun flagRadiusShrinksToExact() {
-        val g = game(5, 5).copy(flagMin = 20)
-        val since = g.firstPosAt
-        assertEquals(Game.FLAG_R0, flagRadius(g, since, since))
-        assertEquals(Game.FLAG_R0 / 2, flagRadius(g, since, since + 10 * 60_000))
-        assertEquals(0, flagRadius(g, since, since + 25 * 60_000))
+    @Test fun flagsEveryPeriodAndPenalty() {
+        val g = game(5, 5).copy(flagMin = 15)
+        assertEquals(-1, g.flagIndex(g.firstPosAt - 1))
+        assertEquals(0, g.flagIndex(g.firstPosAt))
+        assertEquals(1, g.flagIndex(g.firstPosAt + 15 * 60_000))
+        assertEquals(g.firstPosAt + 30 * 60_000, g.flagTime(2))
+        assertEquals(600, flagCircle(0))
+        var lv = 0
+        lv = flagLevelAfter(lv, reached = false); assertEquals(400, flagCircle(lv))
+        lv = flagLevelAfter(lv, reached = false); assertEquals(267, flagCircle(lv))
+        lv = flagLevelAfter(lv, reached = false); assertEquals(178, flagCircle(lv))
+        lv = flagLevelAfter(lv, reached = true); assertEquals(267, flagCircle(lv))
+        lv = flagLevelAfter(lv, reached = true); assertEquals(400, flagCircle(lv))
+        lv = flagLevelAfter(lv, reached = true); lv = flagLevelAfter(lv, reached = true); assertEquals(600, flagCircle(lv))
     }
 }

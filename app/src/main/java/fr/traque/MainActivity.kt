@@ -553,13 +553,13 @@ class MainActivity : Activity(), SensorEventListener {
             "Position des ${it.hunters} vue par les ${it.targets} (à chaque envoi)"
         })
         hostRules.addView(termLabel(choiceRow("",
-            listOf("Non" to 0, "15 min" to 15, "30 min" to 30), { store.ruleFlag }, { store.ruleFlag = it }, upd)) {
-            "🚩 Drapeaux à rejoindre pour les ${it.targets}"
+            listOf("Non" to 0, "10 min" to 10, "15 min" to 15, "30 min" to 30), { store.ruleFlag }, { store.ruleFlag = it }, upd)) {
+            "🚩 Drapeaux pour les ${it.targets} : un nouveau toutes les"
         })
         hostRules.addView(termLabel(label("", 12f, top = 4)) {
-            "Chaque ${it.target} a un drapeau à atteindre (visible par elle seule). Au départ, sa position est floue " +
-                "(±${Game.FLAG_R0} m), puis le cercle se resserre jusqu'à être exact au bout du temps choisi. " +
-                "Drapeau atteint : le cercle se réélargit et un nouveau drapeau apparaît."
+            "Chaque ${it.target} reçoit un drapeau à atteindre avant l'arrivée du suivant (visible par elle seule). " +
+                "Sa position est envoyée floue (±${Game.FLAG_R0} m au départ). Drapeau manqué : le cercle rétrécit de ${Game.FLAG_PENALTY_PCT} % " +
+                "(600 → 400 → 267 → 178 m…). Drapeau atteint : il retrouve sa taille d'avant (max ${Game.FLAG_R0} m)."
         })
         hostRules.addView(choiceRow("Zone de jeu (rayon)",
             listOf("Aucune" to 0, "500 m" to 500, "1 km" to 1000, "2 km" to 2000, "5 km" to 5000),
@@ -879,12 +879,23 @@ class MainActivity : Activity(), SensorEventListener {
                 if (store.scramblePending) sb.append("\n🌫 Votre prochaine position sera brouillée")
                 if (store.skipPending) sb.append("\n🙈 Votre prochain envoi sera sauté")
                 timeLeft(g)?.let { sb.append("\n⏱ $it") }
-                store.flag?.let { f ->
-                    sb.append("\n🚩 Drapeau")
-                    myLoc?.myLocation?.let { me -> sb.append(" à ").colored(Notifs.km(distanceM(me.latitude, me.longitude, f.first, f.second)), Color.WHITE) }
-                    val r = flagRadius(g, store.flagSince, now)
-                    sb.append(" · votre cercle : ").colored(if (r > 0) "±$r m" else "exact !", light(if (r < 150) pal.red else pal.orange))
-                    targets[store.deviceId]?.flags?.takeIf { it > 0 }?.let { sb.append(" · $it atteint${if (it > 1) "s" else ""}") }
+                if (g.flagMin > 0) {
+                    val k = g.flagIndex(now)
+                    val f = store.flag
+                    sb.append("\n🚩 ")
+                    when {
+                        k < 0 -> sb.append("1er drapeau à ${Notifs.hhmm(g.flagTime(0))}")
+                        store.flagReached || f == null -> sb.append("Drapeau atteint ✓ · prochain à ${Notifs.hhmm(g.flagTime(k + 1))}")
+                        else -> {
+                            sb.append("Drapeau")
+                            myLoc?.myLocation?.let { me -> sb.append(" à ").colored(Notifs.km(distanceM(me.latitude, me.longitude, f.first, f.second)), Color.WHITE) }
+                            val left = g.flagTime(k + 1) - now
+                            sb.append(" · reste ").colored(mmss(left), light(if (left < 3 * 60_000) pal.red else pal.orange))
+                        }
+                    }
+                    val c = store.flagCircle
+                    sb.append("\n🔵 Votre cercle : ").colored("±$c m", light(if (c < 300) pal.red else pal.orange))
+                    targets[store.deviceId]?.flags?.takeIf { it > 0 }?.let { sb.append(" · 🚩 $it atteint${if (it > 1) "s" else ""}") }
                 }
                 appendZone(sb, g, now)
                 // les chasseurs, tels qu'ils étaient à mon dernier envoi
@@ -972,6 +983,9 @@ class MainActivity : Activity(), SensorEventListener {
     private fun appendNextPing(sb: SpannableStringBuilder, g: Game, now: Long) {
         val (a, b) = g.nextWindow(now)
         when {
+            // intervalle au hasard : la cible n'a aucune indication, effet de surprise
+            a != b && store.role == Store.ROLE_TARGET ->
+                sb.append("Prochain envoi : ").colored("surprise 🎲", light(pal.orange)).append(" (entre ${g.intervalMin} et ${g.intervalMax} min)")
             a == b && a > now -> sb.append("Prochaine position dans ").colored(mmss(a - now), Color.WHITE)
             a == b -> sb.append("Positions en cours d'envoi…")
             now < a -> sb.append("Prochaine position entre ").colored("${Notifs.hhmm(a)} et ${Notifs.hhmm(b)}", Color.WHITE)
@@ -1005,7 +1019,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun updateCompass() {
-        val flag = store.flag.takeIf { store.role == Store.ROLE_TARGET }
+        val flag = store.flag.takeIf { store.role == Store.ROLE_TARGET && !store.flagReached }
         val show = (store.role == Store.ROLE_HUNTER || flag != null) && store.game != null
         compass.visibility = if (show) View.VISIBLE else View.GONE
         if (!show) return
@@ -1088,7 +1102,7 @@ class MainActivity : Activity(), SensorEventListener {
         val now0 = System.currentTimeMillis()
         g?.zoneAt(now0)?.let { map.overlays.add(MapUi.zoneCircle(this, map, it, pal.orange)) }
         g?.nextZone(now0)?.let { map.overlays.add(MapUi.nextZoneCircle(this, map, it.second, if (pal.dark) Color.WHITE else pal.text)) }
-        if (role == Store.ROLE_TARGET) store.flag?.let { f ->
+        if (role == Store.ROLE_TARGET && !store.flagReached) store.flag?.let { f ->
             map.overlays.add(MapUi.dot(this, map, GeoPoint(f.first, f.second), pal.orange, "🚩 Drapeau", "Votre drapeau : allez-y !"))
         }
 
@@ -1295,7 +1309,7 @@ class MainActivity : Activity(), SensorEventListener {
             append("Zone : ${g.zone?.let { "rayon ${Notifs.km(it.radius.toDouble())}" } ?: "aucune"}")
             if (g.shrinks) append(", rétrécit jusqu'à ${g.shrinkPct} % (battle royale)")
             append("\n")
-            if (g.flagMin > 0) append("🚩 Drapeaux : cercle de ±${Game.FLAG_R0} m, exact en ${g.flagMin} min sans drapeau atteint\n")
+            if (g.flagMin > 0) append("🚩 Un drapeau toutes les ${g.flagMin} min. Cercle de ±${Game.FLAG_R0} m au départ, −${Game.FLAG_PENALTY_PCT} % par drapeau manqué, regagné par drapeau atteint\n")
             append("Les ${tm.targets} voient les ${tm.hunters} à chaque envoi de leur position" +
                 if (g.hunterFuzzM > 0) " (à ±${g.hunterFuzzM} m près)." else ".")
         }

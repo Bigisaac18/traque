@@ -256,7 +256,7 @@ class GameService : Service() {
             store.role == Store.ROLE_TARGET -> {
                 val (a, b) = g.nextWindow(now)
                 (if (store.lastOk > 0) "Dernier envoi à ${Notifs.hhmm(store.lastOk)} · " else "") +
-                    if (a == b) "prochain à ${Notifs.hhmm(a)}" else "prochain entre ${Notifs.hhmm(a)} et ${Notifs.hhmm(b)}"
+                    if (a == b) "prochain à ${Notifs.hhmm(a)}" else "prochain : surprise 🎲"
             }
             else -> store.targets.values.filter { !it.caught }.joinToString(" · ") { t ->
                 t.last?.let { "${t.name} vue à ${Notifs.hhmm(it.fixTime)}" + if (it.outOfZone) " (HORS ZONE)" else "" }
@@ -401,11 +401,14 @@ class GameService : Service() {
                     "🙈 $name a utilisé un pouvoir", "Pas de position pour cet envoi : rendez-vous au suivant."
                 )
             }
-            "flag" -> {
-                store.updateTarget(from, name, emo) { it.copy(flags = o.optInt("n", it.flags + 1)) }
+            "flag", "flagmiss" -> {
+                val hit = type == "flag"
+                val c = o.optInt("circle", 0)
+                if (hit) store.updateTarget(from, name, emo) { it.copy(flags = o.optInt("n", it.flags + 1)) }
                 if (role == Store.ROLE_HUNTER && !catchUp) Notifs.alert(
                     this, Notifs.Kind.INFO, Notifs.idFor(Notifs.P_FLAG, from),
-                    "🚩 $name a atteint un drapeau", "Sa position redevient floue (±${Game.FLAG_R0} m), puis se resserre avec le temps."
+                    if (hit) "🚩 $name a atteint son drapeau" else "🚩 $name a raté son drapeau !",
+                    if (c > 0) "Sa position est maintenant floue à ±$c m." else "Sa position est maintenant exacte !"
                 )
             }
             "hpos" -> {
@@ -530,7 +533,8 @@ class GameService : Service() {
         val zone = g.zoneAt(now)
         val out = zone?.let { !it.contains(loc.latitude, loc.longitude) } ?: false
         val scramble = store.scramblePending
-        val fuzz = maxOf(g.fuzzM, flagRadius(g, store.flagSince, now), if (scramble) SCRAMBLE_M else 0)
+        val flagFuzz = if (g.flagMin > 0) store.flagCircle else 0
+        val fuzz = maxOf(g.fuzzM, flagFuzz, if (scramble) SCRAMBLE_M else 0)
         var lat = loc.latitude
         var lon = loc.longitude
         var acc = loc.accuracy
@@ -572,25 +576,50 @@ class GameService : Service() {
 
     // ---------------- drapeaux ----------------
 
+    /** Un drapeau toutes les flagMin minutes : atteint, le cercle s'élargit ; manqué, il se resserre. */
     private fun flagTick(g: Game, now: Long) {
-        val me = myFix ?: return
-        val flag = store.flag
-        if (flag == null) {
-            store.flag = placeFlag(g, me, now)
-            store.flagSince = now
-            return
-        }
-        if (now < g.firstPosAt) return
-        if (me.accuracy <= 60 && distanceM(me.latitude, me.longitude, flag.first, flag.second) <= Game.FLAG_REACH) {
-            var n = 0
-            store.updateTarget(store.deviceId, store.name, store.emoji) { it.copy(flags = it.flags + 1).also { c -> n = c.flags } }
+        val k = g.flagIndex(now)
+        if (k < 0) return
+        val me = myFix
+        if (k > store.flagIdx) {
+            // le drapeau précédent n'a pas été atteint à temps : pénalité
+            if (store.flagIdx >= 0 && !store.flagReached) {
+                store.flagLevel = flagLevelAfter(store.flagLevel, reached = false)
+                val c = store.flagCircle
+                Notifs.alert(
+                    this, Notifs.Kind.URGENT, Notifs.idFor(Notifs.P_FLAG, store.deviceId),
+                    "🚩 Drapeau manqué !",
+                    "Pénalité : votre cercle rétrécit d'un tiers, à ±$c m."
+                )
+                store.send(JSONObject().put("type", "flagmiss").put("game", g.id).put("circle", c), tries = 1)
+            }
+            if (me == null) return // nouveau drapeau dès qu'on a une position
+            store.flagIdx = k
+            store.flagReached = false
             store.flag = placeFlag(g, me, now)
             store.flagSince = now
             Notifs.alert(
                 this, Notifs.Kind.INFO, Notifs.idFor(Notifs.P_FLAG, store.deviceId),
-                "🚩 Drapeau atteint !", "Votre cercle repasse à ±${Game.FLAG_R0} m. Un nouveau drapeau vous attend sur la carte."
+                "🚩 Nouveau drapeau !",
+                "Atteignez-le avant ${Notifs.hhmm(g.flagTime(k + 1))}, sinon votre cercle se resserre."
             )
-            store.send(JSONObject().put("type", "flag").put("game", g.id).put("n", n))
+            return
+        }
+        val flag = store.flag ?: return
+        if (store.flagReached || me == null) return
+        if (me.accuracy <= 60 && distanceM(me.latitude, me.longitude, flag.first, flag.second) <= Game.FLAG_REACH) {
+            var n = 0
+            store.updateTarget(store.deviceId, store.name, store.emoji) { it.copy(flags = it.flags + 1).also { c -> n = c.flags } }
+            store.flagLevel = flagLevelAfter(store.flagLevel, reached = true)
+            val c = store.flagCircle
+            store.flagReached = true
+            store.flag = null
+            Notifs.alert(
+                this, Notifs.Kind.INFO, Notifs.idFor(Notifs.P_FLAG, store.deviceId),
+                "🚩 Drapeau atteint !",
+                "Votre cercle passe à ±$c m. Prochain drapeau à ${Notifs.hhmm(g.flagTime(k + 1))}."
+            )
+            store.send(JSONObject().put("type", "flag").put("game", g.id).put("n", n).put("circle", c))
         }
     }
 

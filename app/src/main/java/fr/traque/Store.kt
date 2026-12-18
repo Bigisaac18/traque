@@ -109,6 +109,11 @@ class Store(ctx: Context) {
         get() = gs("flag")?.split(",")?.let { runCatching { it[0].toDouble() to it[1].toDouble() }.getOrNull() }
         set(v) = ps("flag", v?.let { "${it.first},${it.second}" })
     var flagSince: Long get() = gl("flagSince"); set(v) = pl("flagSince", v)
+    /** N° du drapeau en cours, atteint ou non, et cercle de flou actuel. */
+    var flagIdx: Int get() = gi("flagIdx", -1); set(v) = pi("flagIdx", v)
+    var flagReached: Boolean get() = gb("flagReached"); set(v) = pb("flagReached", v)
+    var flagLevel: Int get() = gi("flagLevel", 0); set(v) = pi("flagLevel", v)
+    val flagCircle get() = flagCircle(flagLevel)
     // battle royale : paliers déjà annoncés
     var zoneStage: Int get() = gi("zoneStage", 0); set(v) = pi("zoneStage", v)
     var zoneWarned: Int get() = gi("zoneWarned", 0); set(v) = pi("zoneWarned", v)
@@ -159,7 +164,7 @@ class Store(ctx: Context) {
         private val GAME_KEYS = listOf(
             "game", "ended", "gamePublished", "targets", "mates", "trails", "lastOk",
             "nextSendAt", "seenHunters", "seenAt", "scrambleLeft", "skipLeft",
-            "scramblePending", "skipPending", "lastSlot", "flag", "flagSince", "zoneStage", "zoneWarned",
+            "scramblePending", "skipPending", "lastSlot", "flag", "flagSince", "flagIdx", "flagReached", "flagLevel", "zoneStage", "zoneWarned",
         )
     }
 }

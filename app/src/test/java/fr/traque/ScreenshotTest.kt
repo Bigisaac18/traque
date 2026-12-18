@@ -122,7 +122,8 @@ class ScreenshotTest {
         s.game = g
         s.targets = mapOf(s.deviceId to TargetState(s.deviceId, "Léo", "🦊", listOf(pos(48.856, 2.352, 2)), flags = 2))
         s.flag = 48.8605 to 2.3555
-        s.flagSince = now - 8 * 60_000
+        s.flagIdx = g.flagIndex(now)
+        s.flagLevel = 1
         s.seenHunters = mapOf("m1" to Mate("m1", "Max", "🐺", 48.8585, 2.3465, 150f, now - 120_000))
         s.seenAt = now - 2 * 60_000
         s.lastOk = now - 2 * 60_000
