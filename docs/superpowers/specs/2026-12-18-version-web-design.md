@@ -52,3 +52,12 @@ de ntfy). L'utilisateur a choisi la **version web spectateur** : la page lit les
 (lecture autorisée) et n'envoie rien. Pas de création de partie, pas de rôle cible, pas
 d'« Attrapé ! » sur le web. Le code complet reste derrière la constante `SPECTATOR` de
 `web/ui.js`, pour le jour où un serveur ntfy personnel serait utilisé.
+
+## Révision du 18/12/2026 (2) : passage à Firebase
+
+Le relais ntfy.sh est remplacé par une base Firebase Realtime Database (offre gratuite Spark),
+lue et écrite par son API REST, depuis l'appli comme depuis la page. La page web redevient un
+joueur complet (créer, cible, chasseur, « Attrapé »). Format : `games/<canal>/<clé>` =
+`{ t: heure serveur, d: contenu chiffré }`, même canal et même chiffrement qu'avant.
+Lecture triée par clé à partir de la dernière clé lue (ou des 12 dernières heures).
+Règles d'accès dans `database.rules.json`.

@@ -26,12 +26,8 @@ const WEB_URL = 'https://bigisaac18.github.io/traque/';
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 
-/**
- * ntfy.sh refuse les envois venant d'une page web (règle anti-abus du 16/12/2026) :
- * la version web suit donc les parties en spectateur, sans rien publier.
- * (Avec un serveur ntfy à soi, il suffirait de passer ceci à false.)
- */
-const SPECTATOR = true;
+/** Mode spectateur (lecture seule). Inutile depuis le passage à Firebase, gardé en réserve. */
+const SPECTATOR = false;
 
 const store = new Store();
 let myFix = null; // { lat, lon, accuracy, time }

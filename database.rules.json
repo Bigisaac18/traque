@@ -1,0 +1,15 @@
+{
+  "rules": {
+    "games": {
+      "$topic": {
+        ".read": "$topic.matches(/^traque_[0-9a-f]{32}$/)",
+        ".indexOn": ["t"],
+        "$msg": {
+          ".write": "$topic.matches(/^traque_[0-9a-f]{32}$/) && !data.exists() && newData.exists()",
+          ".validate": "newData.hasChildren(['t', 'd']) && newData.child('t').val() == now && newData.child('d').isString() && newData.child('d').val().length < 8000",
+          "$other": { ".validate": "$other == 't' || $other == 'd'" }
+        }
+      }
+    }
+  }
+}

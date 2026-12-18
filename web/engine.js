@@ -31,7 +31,7 @@ export class Engine {
 
   now() { return this.env.now(); }
 
-  /** Spectateur : la page ne publie rien (ntfy.sh refuse les envois venant d'une page web). */
+  /** Spectateur : la page ne publie rien (mode lecture seule, désactivé par défaut). */
   get spectator() { return !!this.env.spectator; }
 
   async send(o, tries = 3) {

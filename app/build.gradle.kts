@@ -11,8 +11,8 @@ android {
         applicationId = "fr.traque"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "6.0"
+        versionCode = 16
+        versionName = "7.0"
     }
     // Clé de signature privée : jamais dans le dépôt. GitHub la fournit à partir de ses
     // secrets (TRAQUE_KEYSTORE_B64, TRAQUE_KEYSTORE_PASSWORD) ; sans elle, la version

@@ -45,6 +45,34 @@ class WebVectorsTest {
     @Test fun encryptsForWeb() {
         File("build/web-blob.txt").writeText(Relay.encrypt("LOUP-7342", """{"type":"pos","from":"android"}"""))
     }
+
+    /** Clés Firebase : même calcul que web/relay.js, vérifié contre une vraie clé du serveur. */
+    @Test fun firebaseKeys() {
+        assertEquals("-NjEtLV-", Relay.keyPrefix(1_700_000_000_000L))
+        assertEquals("-P97ONZ2", Relay.keyPrefix(1_797_584_685_315L))
+        assertEquals("-NjEtLV-", Relay.startKey("12h", 1_700_000_000_000L + 12 * 3600_000L))
+        assertEquals("-NjEtLV-", Relay.startKey(null, 1_700_000_000_000L + 12 * 3600_000L))
+        assertEquals("-P97ONZ2upcOYPJdyB7a", Relay.startKey("-P97ONZ2upcOYPJdyB7a", 0))
+    }
+}
+
+/**
+ * Essai réel avec la base Firebase, lancé seulement avec TRAQUE_LIVE=<code de partie> :
+ * l'appli envoie un message et doit relire le sien et celui envoyé par la page web.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class LiveFirebaseTest {
+    @Test fun roundTrip() {
+        val code = System.getenv("TRAQUE_LIVE")
+        org.junit.Assume.assumeTrue(code != null)
+        Relay.publish(code!!, JSONObject().put("type", "hello").put("from", "android-live"))
+        val froms = Relay.poll(code, null).map { it.second.optString("from") }
+        println("LIVE android lit : $froms")
+        org.junit.Assert.assertTrue(froms.contains("android-live"))
+        org.junit.Assert.assertTrue(froms.contains("web-live"))
+    }
+
 }
 
 @RunWith(RobolectricTestRunner::class)
