@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Traque</title>
+<meta name="description" content="La chasse à l'homme entre amis : version web, compatible avec l'appli Android.">
+<meta name="theme-color" content="#C62828">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Traque">
+<link rel="icon" href="web/logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="web/icon-180.png">
+<link rel="manifest" href="web/manifest.json">
+<link rel="stylesheet" href="web/vendor/leaflet.css">
+<link rel="stylesheet" href="web/style.css">
+</head>
+<body>
+
+<!-- accueil -->
+<section id="home" class="screen hidden">
+  <div class="scroll"><div class="col">
+    <img class="logo" src="web/logo.svg" alt="">
+    <h1>Traque</h1>
+    <div class="tagline">La chasse à l'homme entre amis</div>
+    <div class="card" style="margin-top:26px">
+      <div class="cap">Pseudo</div>
+      <div class="row" style="margin-top:6px">
+        <button id="avatar" class="avatar" aria-label="Changer d'avatar"></button>
+        <input id="name" class="field grow" placeholder="Votre pseudo" maxlength="20" autocomplete="nickname">
+      </div>
+      <hr>
+      <div class="cap">Code de la partie</div>
+      <div class="row" style="margin-top:6px">
+        <input id="code" class="field code grow" placeholder="ex. LOUP-7342" maxlength="30" autocapitalize="characters" autocomplete="off" spellcheck="false">
+        <button id="share" class="icon-btn" aria-label="Inviter des amis" title="Inviter des amis">📤</button>
+      </div>
+      <div class="small" style="margin-top:6px">Le même code pour tout le monde. Choisissez-le difficile à deviner.</div>
+    </div>
+    <button id="create" class="btn red" style="margin-top:22px">✨ Créer une partie</button>
+    <button id="join" class="btn ghost">🚪 Rejoindre une partie</button>
+    <div id="iosTip" class="warn hidden">📲 <b>Sur iPhone :</b> touchez <b>Partager</b> puis <b>« Sur l'écran d'accueil »</b> pour ouvrir Traque comme une appli.</div>
+    <div class="warn">🌐 <b>Version web :</b> pendant la partie, gardez cette page ouverte. Écran verrouillé ou autre appli au premier plan, elle ne reçoit et n'envoie plus rien.
+      <a href="https://github.com/Bigisaac18/traque/releases/latest" style="color:inherit">Sur Android, l'appli</a> fonctionne aussi téléphone verrouillé.</div>
+    <button id="help" class="link">❓ Comment jouer ?</button>
+  </div></div>
+</section>
+
+<!-- salon -->
+<section id="lobby" class="screen hidden">
+  <div class="scroll"><div class="col">
+    <h2 id="lobbyTitle">🎯 Salon</h2>
+    <div id="lobbyText" class="card"></div>
+    <div class="card">
+      <div class="lbl small">Votre rôle</div>
+      <div class="roles"><button id="roleT" class="t"></button><button id="roleH" class="h"></button></div>
+      <div id="webTargetWarn" class="warn red hidden"></div>
+    </div>
+    <div class="card">
+      <div class="small">Joueurs dans le salon</div>
+      <div id="players" class="players"></div>
+      <button id="invite" class="btn slate" style="min-height:46px">📤 Inviter des joueurs</button>
+    </div>
+    <div id="rulesSummary" class="card details hidden"></div>
+    <div id="hostRules" class="hidden"></div>
+  </div></div>
+  <div class="bottombar">
+    <button id="leave" class="btn grey" style="flex:1"></button>
+    <button id="launch" class="btn red" style="flex:2">🚀 Lancer la partie</button>
+  </div>
+</section>
+
+<!-- partie -->
+<section id="game" class="screen hidden" style="padding:0">
+  <div id="map"></div>
+  <div class="overlay top">
+    <div id="infocard" class="infocard">
+      <div id="cardTop" class="cardtop"></div>
+      <div id="headline" class="headline"></div>
+      <div id="details" class="details folded"></div>
+      <div id="more" class="more"></div>
+      <div id="webWarn" class="warn red mini hidden"></div>
+    </div>
+  </div>
+  <div id="compass" class="compass hidden">
+    <svg class="arrow" viewBox="0 0 44 44"><circle cx="22" cy="22" r="20" fill="none" stroke="currentColor" stroke-opacity=".2" stroke-width="2"/><path id="arrowPath" d="M22 5 L31 30 L22 25 L13 30 Z" fill="#C62828"/></svg>
+    <div id="compassLbl"></div>
+  </div>
+  <div id="fabs" class="fabs">
+    <button id="fabTarget" class="fab" title="Centrer sur la cible">🎯</button>
+    <button id="fabMe" class="fab" title="Centrer sur moi">📍</button>
+    <button id="fabZone" class="fab" title="Voir la zone">⭕</button>
+    <button id="fabMenu" class="fab" title="Menu">⋯</button>
+  </div>
+  <div class="overlay bottom">
+    <div id="powers" class="powers hidden"><button id="scramble"></button><button id="skip"></button></div>
+    <button id="mainBtn" class="btn red"></button>
+  </div>
+</section>
+
+<!-- fin -->
+<section id="end" class="screen hidden">
+  <div class="scroll"><div class="col">
+    <div id="hero" class="hero"><div class="k">PARTIE TERMINÉE</div><div id="endEmoji" class="e"></div><div id="endTitle" class="t"></div><div id="endSub" class="s"></div></div>
+    <div class="endmapbox"><div id="endmap"></div></div>
+    <div id="endSections"></div>
+  </div></div>
+  <div class="bottombar"><button id="home" class="btn red">🏠 Retour à l'accueil</button></div>
+</section>
+
+<div id="toasts"></div>
+<script src="web/vendor/leaflet.js"></script>
+<script src="web/vendor/qrcode.js"></script>
+<script type="module" src="web/ui.js"></script>
+</body>
+</html>
