@@ -68,13 +68,16 @@ class ScheduleTest {
         assertEquals(0, g.flagIndex(g.firstPosAt))
         assertEquals(1, g.flagIndex(g.firstPosAt + 15 * 60_000))
         assertEquals(g.firstPosAt + 30 * 60_000, g.flagTime(2))
-        assertEquals(600, flagCircle(0))
+        assertEquals(600, flagCircle(600, 0))
         var lv = 0
-        lv = flagLevelAfter(lv, reached = false); assertEquals(400, flagCircle(lv))
-        lv = flagLevelAfter(lv, reached = false); assertEquals(267, flagCircle(lv))
-        lv = flagLevelAfter(lv, reached = false); assertEquals(178, flagCircle(lv))
-        lv = flagLevelAfter(lv, reached = true); assertEquals(267, flagCircle(lv))
-        lv = flagLevelAfter(lv, reached = true); assertEquals(400, flagCircle(lv))
-        lv = flagLevelAfter(lv, reached = true); lv = flagLevelAfter(lv, reached = true); assertEquals(600, flagCircle(lv))
+        lv = flagLevelAfter(lv, reached = false); assertEquals(400, flagCircle(600, lv))
+        lv = flagLevelAfter(lv, reached = false); assertEquals(200, flagCircle(600, lv))
+        lv = flagLevelAfter(lv, reached = false); assertEquals(0, flagCircle(600, lv))
+        lv = flagLevelAfter(lv, reached = false); assertEquals(0, flagCircle(600, lv))
+        lv = flagLevelAfter(lv, reached = true); assertEquals(200, flagCircle(600, lv))
+        assertEquals(1000, flagCircle(1000, 0))
+        assertEquals(666, flagCircle(1000, 1))
+        val g2 = Game.fromJson(g.copy(flagR0 = 300).toJson())
+        assertEquals(300, g2.flagR0)
     }
 }

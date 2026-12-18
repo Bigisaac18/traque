@@ -23,11 +23,12 @@ fun offsetM(lat: Double, lon: Double, dist: Double, bearing: Double): Pair<Doubl
 fun randomInCircle(lat: Double, lon: Double, r: Double, rnd: java.util.Random = java.util.Random()): Pair<Double, Double> =
     offsetM(lat, lon, Math.sqrt(rnd.nextDouble()) * r, rnd.nextDouble() * 2 * Math.PI)
 
-/** Cercle de flou après [level] pénalités : −33 % par drapeau manqué (600 → 400 → 267 → 178 m…). */
-fun flagCircle(level: Int): Int = Math.round(Game.FLAG_R0 * Math.pow(2 / 3.0, level.coerceAtLeast(0).toDouble())).toInt()
+/** Cercle de flou après [level] pénalités : −1/3 du cercle de départ par drapeau manqué (600 → 400 → 200 → exact). */
+fun flagCircle(base: Int, level: Int): Int = base * (Game.FLAG_STEPS - level.coerceIn(0, Game.FLAG_STEPS)) / Game.FLAG_STEPS
 
-/** Niveau de pénalité après un drapeau manqué (+1) ou atteint (−1, retour au cercle d'avant). */
-fun flagLevelAfter(level: Int, reached: Boolean): Int = if (reached) maxOf(0, level - 1) else level + 1
+/** Niveau de pénalité après un drapeau manqué (+1) ou atteint (−1, on regagne un tiers). */
+fun flagLevelAfter(level: Int, reached: Boolean): Int =
+    if (reached) maxOf(0, level - 1) else minOf(Game.FLAG_STEPS, level + 1)
 
 /** Nombre « au hasard » dans [0, 1) mais identique sur tous les téléphones pour une même graine (splitmix64). */
 fun seeded(seed: Long): Double {
@@ -63,6 +64,7 @@ data class Game(
     val shrinkPct: Int = 0,                 // battle royale : rayon final en % (0 = zone fixe)
     val hunterFuzzM: Int = 0,               // flou des chasseurs vus par les cibles
     val flagMin: Int = 0,                   // drapeaux : un nouveau toutes les flagMin minutes (0 = sans)
+    val flagR0: Int = FLAG_R0,              // drapeaux : cercle de flou au départ
 ) {
     /** start = 0 : la partie est encore dans le salon d'attente. */
     val started get() = start > 0
@@ -153,7 +155,7 @@ data class Game(
         .put("host", hostId).put("tname", hostName).put("head", headStartMin).put("pow", powers)
         .put("created", created).put("mode", mode)
         .put("roster", JSONArray(roster.map { it.toJson() }))
-        .put("imax", intervalMax).put("shrink", shrinkPct).put("hfuzz", hunterFuzzM).put("flag", flagMin)
+        .put("imax", intervalMax).put("shrink", shrinkPct).put("hfuzz", hunterFuzzM).put("flag", flagMin).put("fr0", flagR0)
         .apply { zone?.let { put("zlat", it.lat); put("zlon", it.lon); put("zr", it.radius) } }
 
     companion object {
@@ -166,6 +168,7 @@ data class Game(
             o.optLong("created", o.getLong("start")), o.optString("mode", MODE_CLASSIC),
             (o.optJSONArray("roster") ?: JSONArray()).let { a -> (0 until a.length()).map { Player.fromJson(a.getJSONObject(it)) } },
             o.optInt("imax", o.getInt("int")), o.optInt("shrink", 0), o.optInt("hfuzz", 0), o.optInt("flag", 0),
+            o.optInt("fr0", FLAG_R0),
         )
 
         const val MODE_CLASSIC = "classic"
@@ -173,8 +176,8 @@ data class Game(
         const val SHRINK_STAGES = 5
         /** Cercle de flou d'une cible au départ (et au maximum) en mode drapeaux. */
         const val FLAG_R0 = 600
-        /** Pénalité d'un drapeau manqué : le cercle perd un tiers. */
-        const val FLAG_PENALTY_PCT = 33
+        /** Un drapeau manqué coûte 1/FLAG_STEPS du cercle de départ. */
+        const val FLAG_STEPS = 3
         /** Distance à laquelle un drapeau est atteint. */
         const val FLAG_REACH = 40
     }

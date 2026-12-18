@@ -52,6 +52,7 @@ class Store(ctx: Context) {
     var ruleShrink: Int get() = gi("ruleShrink", 0); set(v) = pi("ruleShrink", v)
     var ruleHunterFuzz: Int get() = gi("ruleHunterFuzz", 150); set(v) = pi("ruleHunterFuzz", v)
     var ruleFlag: Int get() = gi("ruleFlag", 0); set(v) = pi("ruleFlag", v)
+    var ruleFlagR0: Int get() = gi("ruleFlagR0", Game.FLAG_R0); set(v) = pi("ruleFlagR0", v)
 
     /** Rôle choisi dans le salon d'attente (cible / chasseur). */
     var wantRole: String get() = gs("wantRole") ?: ROLE_HUNTER; set(v) = ps("wantRole", v)
@@ -113,7 +114,7 @@ class Store(ctx: Context) {
     var flagIdx: Int get() = gi("flagIdx", -1); set(v) = pi("flagIdx", v)
     var flagReached: Boolean get() = gb("flagReached"); set(v) = pb("flagReached", v)
     var flagLevel: Int get() = gi("flagLevel", 0); set(v) = pi("flagLevel", v)
-    val flagCircle get() = flagCircle(flagLevel)
+    fun flagCircle(g: Game) = flagCircle(g.flagR0, flagLevel)
     // battle royale : paliers déjà annoncés
     var zoneStage: Int get() = gi("zoneStage", 0); set(v) = pi("zoneStage", v)
     var zoneWarned: Int get() = gi("zoneWarned", 0); set(v) = pi("zoneWarned", v)

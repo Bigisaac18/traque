@@ -254,9 +254,7 @@ class GameService : Service() {
             g == null -> "En attente du lancement de la partie…"
             now < g.firstPosAt -> "Avance des ${tm.targets} : première position à ${Notifs.hhmm(g.firstPosAt)}"
             store.role == Store.ROLE_TARGET -> {
-                val (a, b) = g.nextWindow(now)
-                (if (store.lastOk > 0) "Dernier envoi à ${Notifs.hhmm(store.lastOk)} · " else "") +
-                    if (a == b) "prochain à ${Notifs.hhmm(a)}" else "prochain : surprise 🎲"
+                if (store.lastOk > 0) "Dernier envoi de votre position à ${Notifs.hhmm(store.lastOk)}" else "Votre position sera envoyée sans prévenir"
             }
             else -> store.targets.values.filter { !it.caught }.joinToString(" · ") { t ->
                 t.last?.let { "${t.name} vue à ${Notifs.hhmm(it.fixTime)}" + if (it.outOfZone) " (HORS ZONE)" else "" }
@@ -533,7 +531,7 @@ class GameService : Service() {
         val zone = g.zoneAt(now)
         val out = zone?.let { !it.contains(loc.latitude, loc.longitude) } ?: false
         val scramble = store.scramblePending
-        val flagFuzz = if (g.flagMin > 0) store.flagCircle else 0
+        val flagFuzz = if (g.flagMin > 0) store.flagCircle(g) else 0
         val fuzz = maxOf(g.fuzzM, flagFuzz, if (scramble) SCRAMBLE_M else 0)
         var lat = loc.latitude
         var lon = loc.longitude
@@ -585,11 +583,11 @@ class GameService : Service() {
             // le drapeau précédent n'a pas été atteint à temps : pénalité
             if (store.flagIdx >= 0 && !store.flagReached) {
                 store.flagLevel = flagLevelAfter(store.flagLevel, reached = false)
-                val c = store.flagCircle
+                val c = store.flagCircle(g)
                 Notifs.alert(
                     this, Notifs.Kind.URGENT, Notifs.idFor(Notifs.P_FLAG, store.deviceId),
                     "🚩 Drapeau manqué !",
-                    "Pénalité : votre cercle rétrécit d'un tiers, à ±$c m."
+                    if (c > 0) "Pénalité : votre cercle perd un tiers, il passe à ±$c m." else "Pénalité : votre position est maintenant envoyée exacte !"
                 )
                 store.send(JSONObject().put("type", "flagmiss").put("game", g.id).put("circle", c), tries = 1)
             }
@@ -611,7 +609,7 @@ class GameService : Service() {
             var n = 0
             store.updateTarget(store.deviceId, store.name, store.emoji) { it.copy(flags = it.flags + 1).also { c -> n = c.flags } }
             store.flagLevel = flagLevelAfter(store.flagLevel, reached = true)
-            val c = store.flagCircle
+            val c = store.flagCircle(g)
             store.flagReached = true
             store.flag = null
             Notifs.alert(
