@@ -144,7 +144,7 @@ class GameService : Service() {
                 val k = g?.takeIf { it.started }?.slotIndex(now) ?: -1
                 val burst = g != null && k >= 0 && now - g.slotTime(k) < 90_000
                 val pollMs = when {
-                    role == Store.ROLE_LOBBY -> 10_000L
+                    role == Store.ROLE_LOBBY -> 5_000L
                     burst && role == Store.ROLE_HUNTER -> 4_000L
                     role == Store.ROLE_TARGET -> 30_000L
                     else -> 20_000L
@@ -156,15 +156,16 @@ class GameService : Service() {
                 store.ended?.let { finish(it); return }
 
                 if (role == Store.ROLE_LOBBY) {
-                    // la partie est lancée et on est dans la liste : on prend son rôle
+                    // la partie est lancée : tout le salon y entre automatiquement, avec le rôle choisi
                     val me = g?.roster?.firstOrNull { it.id == store.deviceId }
-                    if (g != null && g.started && me != null) {
-                        store.enter(me.role, g)
+                    if (g != null && g.started) {
+                        val myRole = me?.role ?: store.wantRole
+                        store.enter(myRole, g)
                         helloDue = true
                         val t = Terms.of(g)
                         Notifs.alert(
                             this, Notifs.Kind.INFO, Notifs.ID_START, "La partie commence !",
-                            if (me.role == Store.ROLE_TARGET) "Vous êtes ${if (t.zombie) "un survivant" else "une cible"}. Sauvez-vous !"
+                            if (myRole == Store.ROLE_TARGET) "Vous êtes ${if (t.zombie) "un survivant" else "une cible"}. Sauvez-vous !"
                             else if (t.zombie) "Vous êtes un zombie. À la chasse !" else "Vous êtes chasseur. Bonne chasse !"
                         )
                         continue

@@ -663,9 +663,8 @@ class MainActivity : Activity(), SensorEventListener {
         when {
             g == null -> sb.append("\n⏳ En attente de l'organisateur… Il doit créer la partie avec ce même code.")
             host -> sb.append("\nVous organisez la partie. Choisissez les règles, attendez les joueurs, puis lancez-la.")
-            g.started -> sb.append("\n").colored("▶ La partie a déjà commencé", pal.orange)
-                .append(" (lancée par ${g.hostName} à ${Notifs.hhmm(g.start)}). Choisissez votre rôle et rejoignez-la.")
-            else -> sb.append("\n⏳ ${g.hostName} prépare la partie. Choisissez votre rôle en attendant le lancement.")
+            g.started -> sb.append("\n").colored("▶ La partie a commencé, vous la rejoignez…", pal.orange)
+            else -> sb.append("\n⏳ ${g.hostName} prépare la partie. Choisissez votre rôle : la partie démarrera toute seule sur votre téléphone quand ${g.hostName} la lancera.")
         }
         lobbyText.text = sb
 
@@ -700,8 +699,7 @@ class MainActivity : Activity(), SensorEventListener {
         hostRules.visibility = if (host && g?.started != true) View.VISIBLE else View.GONE
         rulesSummary.visibility = if (g != null && !host) View.VISIBLE else View.GONE
         if (g != null && !host) rulesSummary.text = rulesText(g)
-        launchBtn.visibility = if (g != null && (host || g.started)) View.VISIBLE else View.GONE
-        launchBtn.text = if (host) "🚀  Lancer la partie" else "▶  Rejoindre la partie"
+        launchBtn.visibility = if (g != null && host) View.VISIBLE else View.GONE
         leaveBtn.text = if (host) "Annuler la partie" else "Quitter le salon"
     }
 
@@ -709,13 +707,7 @@ class MainActivity : Activity(), SensorEventListener {
         val g = store.game ?: return
         val want = store.wantRole
         if (want == Store.ROLE_TARGET && !hasLoc()) return chooseRole(Store.ROLE_TARGET)
-        if (!store.isHost) {
-            // partie déjà commencée : on la rejoint avec le rôle choisi
-            if (!g.started) return
-            store.enter(want, g)
-            startGameScreen()
-            return
-        }
+        if (!store.isHost) return // les autres entrent automatiquement quand l'organisateur lance
         if (store.ruleZone > 0 && zoneCenter == null) return toast("Touchez la carte pour placer la zone de jeu")
         if (store.ruleShrink > 0 && (store.ruleZone == 0 || store.ruleDuration == 0))
             return toast("La zone qui rétrécit demande une zone de jeu et une durée")
@@ -1633,6 +1625,12 @@ class MainActivity : Activity(), SensorEventListener {
             else -> homeView
         }
         if (screen !== currentScreen) {
+            // arrivée dans la partie (lancée par l'organisateur) : carte et position à zéro
+            if (screen === gameView && currentScreen === rulesView) {
+                rulesMyLoc?.disableMyLocation()
+                resetMap()
+                setupMyLoc()
+            }
             currentScreen = screen
             for (v in listOf(homeView, rulesView, gameView, endView)) {
                 v.visibility = if (v === screen) View.VISIBLE else View.GONE
