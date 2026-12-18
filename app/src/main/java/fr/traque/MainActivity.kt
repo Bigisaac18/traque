@@ -113,7 +113,10 @@ class MainActivity : Activity(), SensorEventListener {
     // fin
     private lateinit var endView: View
     private lateinit var endTitle: TextView
-    private lateinit var endText: TextView
+    private lateinit var endHero: LinearLayout
+    private lateinit var endEmoji: TextView
+    private lateinit var endSub: TextView
+    private lateinit var endSections: LinearLayout
     private lateinit var endMap: MapView
     private var endSig = ""
 
@@ -239,65 +242,112 @@ class MainActivity : Activity(), SensorEventListener {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(20), dp(28), dp(20), dp(28))
+            setPadding(dp(20), dp(36), dp(20), dp(24))
         }
         logo = ImageView(this).apply { setImageResource(R.drawable.logo) }
-        col.addView(logo, LinearLayout.LayoutParams(dp(110), dp(110)))
-        col.addView(textView("Traque", 38f, pal.red, bold = true, center = true).apply { setPadding(0, dp(8), 0, 0) })
-        col.addView(textView("La chasse à l'homme entre amis", 15f, pal.sub, center = true))
+        col.addView(logo, LinearLayout.LayoutParams(dp(84), dp(84)))
+        col.addView(textView("Traque", 34f, pal.red, bold = true, center = true).apply { setPadding(0, dp(6), 0, 0) })
+        col.addView(textView("La chasse à l'homme entre amis", 14f, pal.sub, center = true))
 
-        // identité
-        val who = cardBox()
-        who.addView(label("Vous", top = 2))
-        avatarView = textView(store.emoji, 30f, pal.text, center = true).apply {
+        // une seule carte : pseudo + code
+        val box = cardBox().apply {
+            setPadding(dp(16), dp(14), dp(16), dp(16))
+            (layoutParams as LinearLayout.LayoutParams).topMargin = dp(26)
+        }
+        avatarView = textView(store.emoji, 28f, pal.text, center = true).apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(pal.chip) }
             setOnClickListener { pickAvatar() }
+            contentDescription = "Changer d'avatar"
         }
         nameInput = input(store.name, "Votre pseudo", InputType.TYPE_TEXT_FLAG_CAP_WORDS)
-        who.addView(LinearLayout(this).apply {
+        box.addView(label("PSEUDO", 11.5f, top = 0).apply { letterSpacing = 0.08f; setTypeface(typeface, Typeface.BOLD) })
+        box.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(avatarView, LinearLayout.LayoutParams(dp(56), dp(56)).apply { marginEnd = dp(12) })
+            addView(avatarView, LinearLayout.LayoutParams(dp(50), dp(50)).apply { marginEnd = dp(12) })
             addView(nameInput, LinearLayout.LayoutParams(0, -2, 1f))
         })
-        col.addView(who)
-
-        // code de partie
-        val codeCard = cardBox()
-        codeCard.addView(label("Code de la partie (le même pour tout le monde)", top = 2))
-        codeInput = input(store.code, "ex. FORET", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS)
-        val scanBtn = smallButton("📷", pal.slate) { scanQr() }.apply {
-            textSize = 20f
-            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginStart = dp(6) }
+        box.addView(View(this).apply { setBackgroundColor(pal.chip) },
+            LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(12); bottomMargin = dp(10) })
+        box.addView(label("CODE DE LA PARTIE", 11.5f, top = 0).apply { letterSpacing = 0.08f; setTypeface(typeface, Typeface.BOLD) })
+        codeInput = input(store.code, "ex. LOUP-7342", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS).apply {
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            letterSpacing = 0.06f
         }
-        val shareBtn = smallButton("📤", pal.slate) { if (saveCode()) showInvite() }.apply {
-            textSize = 20f
-            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginStart = dp(6) }
+        fun iconBtn(icon: String, desc: String, onClick: () -> Unit) = textView(icon, 20f, pal.text, center = true).apply {
+            background = rounded(pal.chip, 14)
+            contentDescription = desc
+            setOnClickListener { onClick() }
+            setOnLongClickListener { toast(desc); true }
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) }
         }
-        codeCard.addView(LinearLayout(this).apply {
+        box.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(codeInput, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(scanBtn)
-            addView(shareBtn)
+            addView(iconBtn("📷", "Scanner le QR code d'un ami") { scanQr() })
+            addView(iconBtn("📤", "Inviter des amis") { if (saveCode()) showInvite() })
         })
-        col.addView(codeCard)
+        box.addView(label("Le même code pour tout le monde. Choisissez-le difficile à deviner.", 12f, top = 6))
+        col.addView(box)
 
-        col.addView(View(this), LinearLayout.LayoutParams(1, dp(8)))
-        col.addView(bigButton("✨  Créer une partie", pal.red) { onCreateClicked() })
-        col.addView(bigButton("🚪  Rejoindre une partie", pal.slate) { onJoinClicked() })
-        homeBatteryBtn = bigButton("🔋  Autoriser le fonctionnement en arrière-plan", pal.orange) { askIgnoreBattery() }
+        col.addView(bigButton("✨  Créer une partie", pal.red) { onCreateClicked() }.apply {
+            (layoutParams as LinearLayout.LayoutParams).topMargin = dp(22)
+        })
+        col.addView(Button(this).apply {
+            text = "🚪  Rejoindre une partie"
+            isAllCaps = false
+            textSize = 16f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(pal.text)
+            background = GradientDrawable().apply {
+                setColor(pal.surface)
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(2), pal.chip)
+            }
+            stateListAnimator = null
+            setOnClickListener { onJoinClicked() }
+            layoutParams = LinearLayout.LayoutParams(-1, dp(58)).apply { topMargin = dp(10) }
+        })
+        homeBatteryBtn = Button(this).apply {
+            text = "⚠  Autoriser le fonctionnement en arrière-plan"
+            isAllCaps = false
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = rounded(pal.orange, 22)
+            stateListAnimator = null
+            minHeight = 0; minimumHeight = 0
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            setOnClickListener { askIgnoreBattery() }
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(18) }
+        }
         col.addView(homeBatteryBtn)
-        col.addView(label(
-            "Une personne crée la partie et choisit les règles (mode classique ou zombie). " +
-                "Les autres la rejoignent avec le même code. Dans le salon, chacun choisit son rôle, " +
-                "puis l'organisateur lance la partie. On peut aussi rejoindre une partie déjà commencée.\n\n" +
-                "Le téléphone peut être verrouillé : l'appli continue de tourner (une notification " +
-                "reste affichée). Si votre téléphone coupe quand même l'appli, mettez la batterie " +
-                "de l'appli sur « Aucune restriction » dans ses réglages.",
-            13f, top = 18
-        ))
-        return ScrollView(this).apply { addView(col) }
+        col.addView(textView("❓  Comment jouer ?", 14f, pal.sub, bold = true, center = true).apply {
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            background = rounded(Color.TRANSPARENT, 20)
+            setOnClickListener { showHelp() }
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(10) })
+        return ScrollView(this).apply { isFillViewport = true; addView(col) }
+    }
+
+    private fun showHelp() {
+        AlertDialog.Builder(this)
+            .setTitle("Comment jouer ?")
+            .setMessage(
+                "1. Tout le monde entre le même code de partie.\n\n" +
+                    "2. Une personne appuie sur « Créer une partie » et choisit les règles " +
+                    "(mode classique ou zombie, intervalle, zone…).\n\n" +
+                    "3. Les autres appuient sur « Rejoindre une partie ». Dans le salon, chacun " +
+                    "choisit son rôle : cible ou chasseur.\n\n" +
+                    "4. L'organisateur lance la partie : elle démarre pour tout le monde en même temps. " +
+                    "On peut aussi rejoindre une partie déjà commencée.\n\n" +
+                    "🔒 Le téléphone peut rester verrouillé dans la poche : l'appli continue de tourner " +
+                    "(une notification reste affichée). Si votre téléphone coupe quand même l'appli, " +
+                    "mettez sa batterie sur « Aucune restriction » dans ses réglages."
+            )
+            .setPositiveButton("Compris", null)
+            .show()
     }
 
     private fun animateLogo() {
@@ -950,6 +1000,21 @@ class MainActivity : Activity(), SensorEventListener {
         return this
     }
 
+    private fun SpannableStringBuilder.bold(text: String): SpannableStringBuilder {
+        val s = length
+        append(text)
+        setSpan(StyleSpan(Typeface.BOLD), s, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return this
+    }
+
+    private fun SpannableStringBuilder.small(text: String, color: Int): SpannableStringBuilder {
+        val s = length
+        append(text)
+        setSpan(ForegroundColorSpan(color), s, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        setSpan(android.text.style.RelativeSizeSpan(0.88f), s, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return this
+    }
+
     /** Couleur lisible sur la carte d'infos (plus claire en thème sombre). */
     private fun light(c: Int): Int = if (!pal.dark) c else Color.rgb(
         (Color.red(c) + 255) / 2, (Color.green(c) + 255) / 2, (Color.blue(c) + 255) / 2
@@ -1598,23 +1663,61 @@ class MainActivity : Activity(), SensorEventListener {
     private fun buildEnd(): View {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(18), dp(36), dp(18), dp(24))
+            setPadding(dp(16), dp(20), dp(16), dp(16))
         }
-        col.addView(textView("Partie terminée", 16f, pal.sub, center = true))
-        endTitle = textView("", 30f, pal.red, bold = true, center = true).apply { setPadding(0, dp(8), 0, dp(8)) }
-        col.addView(endTitle)
+        // bandeau de résultat
+        endHero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(18), dp(20), dp(18), dp(20))
+        }
+        endEmoji = textView("", 46f, Color.WHITE, center = true)
+        endTitle = textView("", 23f, Color.WHITE, bold = true, center = true).apply { setPadding(0, dp(4), 0, 0) }
+        endSub = textView("", 14f, Color.argb(225, 255, 255, 255), center = true).apply { setPadding(0, dp(6), 0, 0) }
+        endHero.addView(textView("PARTIE TERMINÉE", 11.5f, Color.argb(200, 255, 255, 255), bold = true, center = true).apply { letterSpacing = 0.12f })
+        endHero.addView(endEmoji)
+        endHero.addView(endTitle)
+        endHero.addView(endSub)
+        col.addView(endHero, LinearLayout.LayoutParams(-1, -2))
+
+        // carte arrondie
         endMap = MapUi.newMap(this, store.mapStyle, pal.dark)
         endMap.setOnTouchListener { v, _ -> v.parent.requestDisallowInterceptTouchEvent(true); false }
-        col.addView(endMap, LinearLayout.LayoutParams(-1, dp(320)).apply { topMargin = dp(8) })
-        endText = textView("", 16f, pal.text).apply {
+        val mapFrame = FrameLayout(this).apply {
             background = card(pal)
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            setLineSpacing(0f, 1.3f)
+            clipToOutline = true
+            elevation = dp(2).toFloat()
+            addView(endMap, FrameLayout.LayoutParams(-1, -1))
         }
-        col.addView(endText, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
-        col.addView(bigButton("Retour à l'accueil", pal.slate) { backHome() })
-        return ScrollView(this).apply { addView(col) }
+        col.addView(mapFrame, LinearLayout.LayoutParams(-1, dp(280)).apply { topMargin = dp(14) })
+
+        endSections = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(endSections, LinearLayout.LayoutParams(-1, -2))
+
+        val scroll = ScrollView(this).apply { addView(col) }
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(pal.bg)
+            setPadding(dp(16), 0, dp(16), dp(12))
+            addView(bigButton("🏠  Retour à l'accueil", pal.red) { backHome() })
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(bar, LinearLayout.LayoutParams(-1, -2))
+        }
+    }
+
+    /** Une carte de l'écran de fin : titre + lignes. */
+    private fun endSection(title: String, body: CharSequence) {
+        val box = cardBox().apply { setPadding(dp(16), dp(12), dp(16), dp(14)) }
+        box.addView(textView(title, 12f, pal.sub, bold = true).apply { letterSpacing = 0.08f })
+        box.addView(textView("", 15.5f, pal.text).apply {
+            text = body
+            setLineSpacing(0f, 1.35f)
+            setPadding(0, dp(6), 0, 0)
+        })
+        endSections.addView(box)
     }
 
     private fun refreshEnd() {
@@ -1623,69 +1726,88 @@ class MainActivity : Activity(), SensorEventListener {
         val targets = store.targets
         val isTarget = store.role == Store.ROLE_TARGET
         val tm = Terms.of(g)
-        endTitle.text = when {
-            e.reason == "quit" -> "🏳 Vous avez abandonné"
-            e.reason == "caught" && isTarget -> "✋ Vous avez été attrapé·e !"
-            e.reason == "caught" && tm.zombie -> "🧟 Victoire des zombies !"
-            e.reason == "caught" -> "🎉 Toutes les cibles attrapées !"
-            e.reason == "time" && tm.zombie && targets.values.any { !it.caught } -> "🏆 Les survivants ont gagné !"
-            e.reason == "time" -> "⏱ Temps écoulé !"
-            else -> "Partie arrêtée"
+        val survivorsLeft = targets.values.filter { !it.caught }
+        // (emoji, titre, couleur du bandeau)
+        val (emo, title, color) = when {
+            e.reason == "quit" -> Triple("🏳", "Vous avez abandonné", pal.slate)
+            e.reason == "caught" && isTarget -> Triple("✋", "Vous avez été attrapé·e !", pal.slate)
+            e.reason == "caught" && tm.zombie -> Triple("🧟", "Victoire des zombies !", Color.parseColor("#2E7D32"))
+            e.reason == "caught" -> Triple("🎉", "Toutes les cibles attrapées !", pal.red)
+            e.reason == "time" && tm.zombie && survivorsLeft.isNotEmpty() -> Triple("🏆", "Les survivants ont gagné !", Color.parseColor("#1565C0"))
+            e.reason == "time" && survivorsLeft.isNotEmpty() -> Triple("🏆", "Les cibles ont tenu !", Color.parseColor("#1565C0"))
+            e.reason == "time" -> Triple("⏱", "Temps écoulé !", pal.orange)
+            else -> Triple("🛑", "Partie arrêtée", pal.slate)
         }
-        val sb = SpannableStringBuilder()
+        endHero.background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(color, ColorUtils.blendARGB(color, Color.BLACK, 0.35f)),
+        ).apply { cornerRadius = dp(22).toFloat() }
+        endEmoji.text = emo
+        endTitle.text = title
+        val sub = mutableListOf<String>()
         when {
-            e.reason == "caught" && isTarget -> sb.append("Attrapé·e par ${e.by}.")
-            e.reason == "caught" && tm.zombie -> sb.append("Tous les survivants ont été mordus.")
-            e.reason == "stopped" -> sb.append("${e.by} a arrêté la partie.")
-            e.reason == "time" -> {
-                val survivors = targets.values.filter { !it.caught }
-                if (survivors.isNotEmpty()) sb.append("Survivant·e·s : ${survivors.joinToString { "${it.emoji} ${it.name}" }} 🏆")
-            }
+            e.reason == "caught" && isTarget -> sub += "Attrapé·e par ${e.by}"
+            e.reason == "caught" && tm.zombie -> sub += "Tous les survivants ont été mordus"
+            e.reason == "stopped" -> sub += "${e.by} a arrêté la partie"
+            e.reason == "time" && survivorsLeft.isNotEmpty() ->
+                sub += survivorsLeft.joinToString { "${it.emoji} ${it.name}" }
         }
+        if (g != null) sub += "⏱ ${Notifs.durationText(e.at - g.start)} de jeu"
+        endSub.text = sub.joinToString("\n")
+        endSub.visibility = if (sub.isEmpty()) View.GONE else View.VISIBLE
+
+        endSections.removeAllViews()
         if (g != null && tm.zombie) {
-            // ordre de contamination et meilleur zombie
             val bitten = targets.values.filter { it.caught && !it.caughtBy.isNullOrEmpty() }.sortedBy { it.caughtAt }
             if (bitten.isNotEmpty()) {
-                if (sb.isNotEmpty()) sb.append("\n\n")
-                sb.append("🧟 Contamination\n")
+                val sb = SpannableStringBuilder()
+                bitten.groupingBy { it.caughtBy!! }.eachCount().maxByOrNull { it.value }?.let { (who, n) ->
+                    sb.append("🏅 Meilleur zombie : ")
+                    sb.bold("$who ($n morsure${if (n > 1) "s" else ""})")
+                    sb.append("\n")
+                }
                 bitten.forEach { t ->
                     sb.append("${Notifs.hhmm(t.caughtAt)}  ")
                     sb.colored("${t.emoji} ${t.name}", Palette.targetColor(t.id))
-                    sb.append(" mordu·e par ${t.caughtBy}\n")
+                    sb.append(" ← ${t.caughtBy}\n")
                 }
-                bitten.groupingBy { it.caughtBy!! }.eachCount().maxByOrNull { it.value }?.let { (who, n) ->
-                    sb.append("🏅 Meilleur zombie : $who ($n morsure${if (n > 1) "s" else ""})")
-                }
+                endSection("🧟  CONTAMINATION", sb.trimEnd())
             }
         }
-        if (g != null) {
-            if (sb.isNotEmpty()) sb.append("\n\n")
-            sb.append(if (tm.zombie) "🧍 Survivants de départ\n" else "${tm.targetIcon} ${tm.targets.replaceFirstChar { it.uppercase() }}\n")
-            targets.values.forEach { t ->
+        if (g != null && targets.isNotEmpty()) {
+            val sb = SpannableStringBuilder()
+            targets.values.sortedByDescending { (if (it.caught) it.caughtAt else e.at) }.forEach { t ->
                 val pts = t.history.map { it.lat to it.lon }
                 val surv = (if (t.caught) t.caughtAt else e.at) - g.start
-                sb.colored("${t.emoji} ${t.name}", Palette.targetColor(t.id))
-                sb.append(" — ${Notifs.km(pathLength(pts))} · ")
-                sb.append(when {
-                    t.caught && t.caughtBy.isNullOrEmpty() -> "a abandonné après ${Notifs.durationText(surv)}"
-                    t.caught -> "${tm.caught} par ${t.caughtBy} après ${Notifs.durationText(surv)}"
-                    else -> "a tenu ${Notifs.durationText(surv)}"
-                })
-                if (t.flags > 0) sb.append(" · 🚩 ${t.flags}")
+                sb.colored("${t.emoji} ${t.name}", light(Palette.targetColor(t.id)))
+                sb.append(if (t.caught) "" else "  🏆")
+                sb.append("\n")
+                sb.small(buildString {
+                    append(when {
+                        t.caught && t.caughtBy.isNullOrEmpty() -> "Abandon après ${Notifs.durationText(surv)}"
+                        t.caught -> "${tm.caught.replaceFirstChar { it.uppercase() }} par ${t.caughtBy} après ${Notifs.durationText(surv)}"
+                        else -> "A tenu ${Notifs.durationText(surv)}"
+                    })
+                    append(" · 👣 ${Notifs.km(pathLength(pts))}")
+                    if (t.flags > 0) append(" · 🚩 ${t.flags}")
+                }, pal.sub)
                 sb.append("\n")
             }
-            val hunterTrails = store.trails.filterKeys { it !in targets }
-            if (hunterTrails.isNotEmpty()) {
-                sb.append("\n${tm.hunterIcon} ${tm.hunters.replaceFirstChar { it.uppercase() }} (distance parcourue)\n")
-                hunterTrails.entries.sortedByDescending { pathLength(it.value) }.forEach { (id, pts) ->
-                    val p = store.players[id] ?: store.mates[id]?.let { Player(it.id, it.name, it.emoji, Store.ROLE_HUNTER, it.t) }
-                    sb.colored("${p?.emoji ?: "🔎"} ${p?.name ?: "?"}", Palette.hunterColor(id))
-                    sb.append(" — ${Notifs.km(pathLength(pts))}\n")
-                }
-            }
-            sb.append("\n⏱ Durée de la partie : ${Notifs.durationText(e.at - g.start)}")
+            endSection(if (tm.zombie) "🧍  SURVIVANTS DE DÉPART" else "${tm.targetIcon}  ${tm.targets.uppercase()}", sb.trimEnd())
         }
-        endText.text = sb.trimEnd()
+        val hunterTrails = store.trails.filterKeys { it !in targets }
+        if (g != null && hunterTrails.isNotEmpty()) {
+            val sb = SpannableStringBuilder()
+            hunterTrails.entries.sortedByDescending { pathLength(it.value) }.forEachIndexed { i, (id, pts) ->
+                val p = store.players[id] ?: store.mates[id]?.let { Player(it.id, it.name, it.emoji, Store.ROLE_HUNTER, it.t) }
+                sb.append(if (i == 0 && hunterTrails.size > 1) "🥇 " else "")
+                sb.colored("${p?.emoji ?: "🔎"} ${p?.name ?: "?"}", light(Palette.hunterColor(id)))
+                sb.append("  ")
+                sb.small("👣 ${Notifs.km(pathLength(pts))}", pal.sub)
+                sb.append("\n")
+            }
+            endSection("${tm.hunterIcon}  ${tm.hunters.uppercase()} · DISTANCE PARCOURUE", sb.trimEnd())
+        }
         renderEndMap()
     }
 
