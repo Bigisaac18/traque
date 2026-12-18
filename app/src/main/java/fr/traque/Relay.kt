@@ -23,19 +23,19 @@ object Relay {
 
     private fun sha256(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray())
 
-    private fun topic(code: String) =
+    internal fun topic(code: String) =
         "traque_" + sha256("topic:" + normalize(code)).joinToString("") { "%02x".format(it) }.take(32)
 
     private fun key(code: String) = SecretKeySpec(sha256("key:" + normalize(code)), "AES")
 
-    private fun encrypt(code: String, plain: String): String {
+    internal fun encrypt(code: String, plain: String): String {
         val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.ENCRYPT_MODE, key(code), GCMParameterSpec(128, iv))
         return Base64.encodeToString(iv + c.doFinal(plain.toByteArray()), Base64.NO_WRAP)
     }
 
-    private fun decrypt(code: String, blob: String): String {
+    internal fun decrypt(code: String, blob: String): String {
         val raw = Base64.decode(blob, Base64.NO_WRAP)
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.DECRYPT_MODE, key(code), GCMParameterSpec(128, raw, 0, 12))
