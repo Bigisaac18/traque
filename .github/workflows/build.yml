@@ -3,6 +3,8 @@ name: Compiler l'APK
 on:
   push:
     branches: [main]
+    # la version web (GitHub Pages) n'a pas besoin d'un nouvel APK
+    paths-ignore: ['web/**', 'index.html', '.nojekyll', 'docs/**', '**.md']
   workflow_dispatch:
 
 permissions:
@@ -11,21 +13,30 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      KEYSTORE_B64: ${{ secrets.TRAQUE_KEYSTORE_B64 }}
+      TRAQUE_KEYSTORE_PASSWORD: ${{ secrets.TRAQUE_KEYSTORE_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
+      - name: Clé de signature (secret GitHub)
+        if: env.KEYSTORE_B64 != ''
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/traque.p12"
+          echo "TRAQUE_KEYSTORE=$RUNNER_TEMP/traque.p12" >> "$GITHUB_ENV"
       - name: Compiler
         run: ./gradlew assembleRelease --no-daemon
+      - name: Pas de clé, pas de publication
+        if: env.KEYSTORE_B64 == ''
+        run: echo "::warning::Secrets TRAQUE_KEYSTORE_B64 / TRAQUE_KEYSTORE_PASSWORD absents : APK compilé mais non publié."
       - name: Renommer
+        if: env.KEYSTORE_B64 != ''
         run: cp app/build/outputs/apk/release/app-release.apk Traque.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Traque
-          path: Traque.apk
       - name: Publier une release
+        if: env.KEYSTORE_B64 != ''
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}

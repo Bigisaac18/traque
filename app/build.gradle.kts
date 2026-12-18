@@ -11,26 +11,25 @@ android {
         applicationId = "fr.traque"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "5.2"
+        versionCode = 15
+        versionName = "6.0"
     }
-    // Clé de signature fixe, gardée dans le projet : chaque nouvelle version
-    // s'installe par-dessus l'ancienne, sans désinstaller.
+    // Clé de signature privée : jamais dans le dépôt. GitHub la fournit à partir de ses
+    // secrets (TRAQUE_KEYSTORE_B64, TRAQUE_KEYSTORE_PASSWORD) ; sans elle, la version
+    // compilée est signée avec une clé de test et n'est pas publiée.
+    val keystore = System.getenv("TRAQUE_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
     signingConfigs {
-        create("traque") {
-            storeFile = file("traque.keystore")
-            storePassword = "traque-app"
+        if (keystore != null) create("traque") {
+            storeFile = keystore
+            storePassword = System.getenv("TRAQUE_KEYSTORE_PASSWORD")
             keyAlias = "traque"
-            keyPassword = "traque-app"
+            keyPassword = System.getenv("TRAQUE_KEYSTORE_PASSWORD")
         }
     }
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("traque")
-        }
-        debug {
-            signingConfig = signingConfigs.getByName("traque")
+            signingConfig = signingConfigs.getByName(if (keystore != null) "traque" else "debug")
         }
     }
     compileOptions {

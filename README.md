@@ -1,15 +1,24 @@
 # Traque
 
-Appli Android de jeu de traque : une cible partage sa position toutes les X minutes,
-les chasseurs la suivent sur une carte.
+Jeu de traque entre amis : les cibles partagent leur position à intervalles réguliers,
+les chasseurs les suivent sur une carte. Modes classique et zombie, zone qui rétrécit,
+drapeaux, pouvoirs, avance des cibles.
 
-- La cible choisit les règles (intervalle, durée, position floue, bonus, zone de jeu) et lance la partie.
-- Les chasseurs rejoignent avec le même code de partie, se voient entre eux sur la carte,
-  s'envoient des messages rapides, peuvent utiliser des bonus et déclarer la cible attrapée.
-- Fonctionne écran verrouillé (service au premier plan).
+- **Appli Android** : dernière version dans les [Releases](https://github.com/Bigisaac18/traque/releases/latest).
+  Fonctionne écran verrouillé.
+- **Version web** (iPhone, ou sans installer) : https://bigisaac18.github.io/traque/ —
+  joue dans les mêmes parties que l'appli, tant que la page reste ouverte.
 - Relais : ntfy.sh (public, gratuit), contenu chiffré avec le code de partie.
 
-## Compiler
+## Compiler l'appli
 `./gradlew assembleRelease` → `app/build/outputs/apk/release/app-release.apk`
 
-Chaque push sur `main` compile l'APK sur GitHub et le publie dans les *Releases*.
+La clé de signature n'est pas dans le dépôt. Sur GitHub, elle vient des secrets
+`TRAQUE_KEYSTORE_B64` (fichier .p12 en base64) et `TRAQUE_KEYSTORE_PASSWORD` ;
+chaque push sur `main` compile alors l'APK et le publie dans les *Releases*.
+En local, définissez `TRAQUE_KEYSTORE` (chemin du .p12) et `TRAQUE_KEYSTORE_PASSWORD`,
+sinon l'APK est signé avec une clé de test.
+
+## Version web
+Fichiers `index.html` et `web/`, publiés par GitHub Pages depuis `main`.
+Tests : `cd web && node --test` (dont des valeurs de référence produites par l'appli).

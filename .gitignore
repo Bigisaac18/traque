@@ -5,3 +5,8 @@ local.properties
 .idea/
 Traque.apk
 .kotlin/
+
+# clés de signature : jamais dans le dépôt
+*.keystore
+*.jks
+*.p12

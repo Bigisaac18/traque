@@ -443,12 +443,12 @@ class MainActivity : Activity(), SensorEventListener {
         val size = dp(240)
         col.addView(ImageView(this).apply { setImageBitmap(Qr.bitmap(Qr.content(code), size)) }, LinearLayout.LayoutParams(size, size))
         col.addView(textView(code, 28f, pal.text, bold = true, center = true).apply { setPadding(0, dp(12), 0, 0) })
-        col.addView(textView("À scanner avec le bouton 📷 de l'appli", 13f, pal.sub, center = true))
+        col.addView(textView("À scanner avec le bouton 📷 de l'appli, ou avec l'appareil photo d'un iPhone (version web)", 13f, pal.sub, center = true))
         AlertDialog.Builder(this)
             .setTitle("Inviter des joueurs")
             .setView(col)
             .setPositiveButton("Envoyer par message") { _, _ ->
-                val txt = "Rejoins ma partie de Traque 🎯\nCode de la partie : $code"
+                val txt = "Rejoins ma partie de Traque 🎯\nCode de la partie : $code\nSans l'appli (iPhone…) : ${Qr.link(code)}"
                 startActivity(Intent.createChooser(
                     Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, txt), "Inviter"
                 ))

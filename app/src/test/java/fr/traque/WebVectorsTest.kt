@@ -46,3 +46,18 @@ class WebVectorsTest {
         File("build/web-blob.txt").writeText(Relay.encrypt("LOUP-7342", """{"type":"pos","from":"android"}"""))
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class QrTest {
+    @Test fun linkRoundTrip() {
+        assertEquals("https://bigisaac18.github.io/traque/#LOUP-7342", Qr.content("LOUP-7342"))
+        assertEquals("LOUP-7342", Qr.parse(Qr.content("LOUP-7342")))
+        assertEquals("MA PARTIE", Qr.parse(Qr.link("MA PARTIE")))
+    }
+    @Test fun oldFormatsStillWork() {
+        assertEquals("FORET", Qr.parse("TRAQUE:foret"))
+        assertEquals("FORET", Qr.parse("foret"))
+        assertEquals(null, Qr.parse("https://example.com/"))
+    }
+}
