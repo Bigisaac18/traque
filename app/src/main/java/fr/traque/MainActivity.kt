@@ -1320,15 +1320,20 @@ class MainActivity : Activity(), SensorEventListener {
         myLoc?.let { map.overlays.remove(it); map.overlays.add(it) }
         map.invalidate()
 
-        // recentrage automatique à chaque nouvelle position / nouvelle partie
-        val newest = visibleTargets.filter { !it.caught }.mapNotNull { it.last }.maxByOrNull { it.sent }
-        val key = newest?.sent?.toString() ?: g?.id ?: ""
+        // cadrage une seule fois en début de partie : ensuite la carte ne bouge
+        // plus toute seule (les boutons 🎯 📍 ⭕ servent à recentrer)
+        val key = g?.id ?: ""
         if (key.isNotEmpty() && key != centeredOn) {
-            centeredOn = key
+            val newest = visibleTargets.filter { !it.caught }.mapNotNull { it.last }.maxByOrNull { it.sent }
+            val zone = g?.zoneAt(System.currentTimeMillis())
             if (newest != null) {
+                centeredOn = key
                 if (map.zoomLevelDouble < 14) map.controller.setZoom(16.0)
                 map.controller.animateTo(GeoPoint(newest.lat, newest.lon))
-            } else g?.zoneAt(System.currentTimeMillis())?.let { MapUi.fitZone(map, it) }
+            } else if (zone != null) {
+                centeredOn = key
+                MapUi.fitZone(map, zone)
+            }
         }
     }
 
@@ -1349,7 +1354,10 @@ class MainActivity : Activity(), SensorEventListener {
                 map.overlays.add(ov)
                 ov.runOnFirstFix {
                     runOnUiThread {
-                        if (centeredOn.isEmpty()) ov.myLocation?.let { map.controller.setZoom(16.0); map.controller.animateTo(it) }
+                        if (centeredOn.isEmpty()) ov.myLocation?.let {
+                            centeredOn = store.game?.id ?: "me"
+                            map.controller.setZoom(16.0); map.controller.animateTo(it)
+                        }
                     }
                 }
             }
