@@ -44,3 +44,11 @@ https://bigisaac18.github.io/traque/.
 - Organisation des fichiers web, style visuel (repris de l'appli), textes.
 - L'appli Android met aussi le lien web dans son QR code et son message d'invitation,
   et son scanner accepte ce lien.
+
+## Révision du 18/12/2026 : version web en spectateur
+Le test réel a montré que ntfy.sh refuse depuis le 16/12/2026 tout envoi venant d'une page
+web d'un autre site (HTTP 403 « blocked », documenté dans la page « Publishing from a website »
+de ntfy). L'utilisateur a choisi la **version web spectateur** : la page lit les parties
+(lecture autorisée) et n'envoie rien. Pas de création de partie, pas de rôle cible, pas
+d'« Attrapé ! » sur le web. Le code complet reste derrière la constante `SPECTATOR` de
+`web/ui.js`, pour le jour où un serveur ntfy personnel serait utilisé.

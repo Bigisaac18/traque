@@ -31,7 +31,11 @@ export class Engine {
 
   now() { return this.env.now(); }
 
+  /** Spectateur : la page ne publie rien (ntfy.sh refuse les envois venant d'une page web). */
+  get spectator() { return !!this.env.spectator; }
+
   async send(o, tries = 3) {
+    if (this.spectator) return false;
     const s = this.s;
     o.from ??= s.deviceId; o.name ??= s.name; o.emo ??= s.emoji;
     for (let i = 0; i < tries; i++) {
@@ -57,7 +61,7 @@ export class Engine {
     let now = this.now();
     const g = s.game;
 
-    if (g && s.isHost) {
+    if (g && s.isHost && !this.spectator) {
       if (!g.started && now - this.lastDraftPub > 4 * 60_000) s.gamePublished = false;
       if (!s.gamePublished && (await this.send({ ...g.toJson(), pub: now }))) {
         s.gamePublished = true;
@@ -67,7 +71,7 @@ export class Engine {
     const sig = this.helloSig();
     if (sig !== this.lastHelloSig) this.helloDue = true;
     const helloEvery = role === ROLE_LOBBY ? 60_000 : 5 * 60_000;
-    if (this.helloDue || now - this.lastHello > helloEvery) await this.sayHello();
+    if (!this.spectator && (this.helloDue || now - this.lastHello > helloEvery)) await this.sayHello();
 
     const k = g?.started ? g.slotIndex(now) : -1;
     const burst = g && k >= 0 && now - g.slotTime(k) < 90_000;
@@ -103,7 +107,7 @@ export class Engine {
     }
     if (s.role === ROLE_TARGET) await this.targetTick(g, now);
     else {
-      await this.maybePublishMe(g);
+      if (!this.spectator) await this.maybePublishMe(g);
       this.checkLost(g);
     }
   }

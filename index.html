@@ -38,11 +38,11 @@
       </div>
       <div class="small" style="margin-top:6px">Le même code pour tout le monde. Choisissez-le difficile à deviner.</div>
     </div>
-    <button id="create" class="btn red" style="margin-top:22px">✨ Créer une partie</button>
-    <button id="join" class="btn ghost">🚪 Rejoindre une partie</button>
+    <button id="create" class="btn red hidden" style="margin-top:22px">✨ Créer une partie</button>
+    <button id="join" class="btn red" style="margin-top:22px">👀 Suivre la partie</button>
     <div id="iosTip" class="warn hidden">📲 <b>Sur iPhone :</b> touchez <b>Partager</b> puis <b>« Sur l'écran d'accueil »</b> pour ouvrir Traque comme une appli.</div>
-    <div class="warn">🌐 <b>Version web :</b> pendant la partie, gardez cette page ouverte. Écran verrouillé ou autre appli au premier plan, elle ne reçoit et n'envoie plus rien.
-      <a href="https://github.com/Bigisaac18/traque/releases/latest" style="color:inherit">Sur Android, l'appli</a> fonctionne aussi téléphone verrouillé.</div>
+    <div class="warn">👀 <b>Version web = spectateur.</b> Vous voyez la partie en direct sur la carte (cibles, chasseurs, zone), mais les autres ne vous voient pas : pour être cible, chasser « officiellement » ou créer une partie, il faut
+      <a href="https://github.com/Bigisaac18/traque/releases/latest" style="color:inherit">l'appli Android</a>. Gardez la page ouverte pendant la partie.</div>
     <button id="help" class="link">❓ Comment jouer ?</button>
   </div></div>
 </section>
@@ -52,7 +52,7 @@
   <div class="scroll"><div class="col">
     <h2 id="lobbyTitle">🎯 Salon</h2>
     <div id="lobbyText" class="card"></div>
-    <div class="card">
+    <div id="roleCard" class="card">
       <div class="lbl small">Votre rôle</div>
       <div class="roles"><button id="roleT" class="t"></button><button id="roleH" class="h"></button></div>
       <div id="webTargetWarn" class="warn red hidden"></div>

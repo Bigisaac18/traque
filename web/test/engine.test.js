@@ -67,6 +67,18 @@ test('la cible envoie sa position à l’heure commune', async () => {
   assert.equal(s.lastSlot, 1);
 });
 
+test('spectateur : suit la partie sans jamais rien publier', async () => {
+  const { s, e, sent, setNow } = setup();
+  e.env.spectator = true;
+  e.env.myFix = () => ({ lat: 48.1, lon: 2.1, accuracy: 8, time: start });
+  e.env.relay.poll = async () => [['m1', pos('a', start + 5 * 60_000)]];
+  setNow(start + 6 * 60_000);
+  await e.tick();
+  assert.equal(sent.length, 0);
+  assert.equal(s.targets.a.history.length, 1);
+  assert.equal(await e.send({ type: 'hello' }), false);
+});
+
 test('l’état survit au rechargement de la page', () => {
   const store = mem();
   const a = new Store(store);

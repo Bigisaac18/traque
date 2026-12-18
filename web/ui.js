@@ -26,6 +26,13 @@ const WEB_URL = 'https://bigisaac18.github.io/traque/';
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 
+/**
+ * ntfy.sh refuse les envois venant d'une page web (règle anti-abus du 16/12/2026) :
+ * la version web suit donc les parties en spectateur, sans rien publier.
+ * (Avec un serveur ntfy à soi, il suffirait de passer ceci à false.)
+ */
+const SPECTATOR = true;
+
 const store = new Store();
 let myFix = null; // { lat, lon, accuracy, time }
 
@@ -73,7 +80,7 @@ async function battery() {
 }
 
 const engine = new Engine(store, {
-  now: () => Date.now(), myFix: () => myFix, freshFix, battery, alert: alertUser, relay,
+  now: () => Date.now(), myFix: () => myFix, freshFix, battery, alert: alertUser, relay, spectator: SPECTATOR,
 });
 
 // ---------------- boîtes de dialogue ----------------
@@ -151,7 +158,9 @@ function initHome() {
     "2. Une personne appuie sur « Créer une partie » et choisit les règles (mode classique ou zombie, intervalle, zone…).\n\n" +
     "3. Les autres appuient sur « Rejoindre une partie ». Dans le salon, chacun choisit son rôle : cible ou chasseur.\n\n" +
     "4. L'organisateur lance la partie : elle démarre pour tout le monde en même temps. On peut aussi rejoindre une partie déjà commencée.\n\n" +
-    "🌐 Cette page joue avec l'appli Android dans les mêmes parties. Gardez-la ouverte pendant la partie : téléphone verrouillé, elle ne reçoit et n'envoie plus rien.");
+    "👀 Sur cette page web, vous suivez la partie en spectateur : entrez le même code que les autres et appuyez sur « Suivre la partie ». " +
+    "Vous voyez les positions des cibles et des chasseurs dès qu'elles sont envoyées, mais les autres ne vous voient pas. " +
+    "Gardez la page ouverte : téléphone verrouillé, elle ne reçoit plus rien.");
 }
 
 function saveCode() {
@@ -371,9 +380,11 @@ function renderLobby() {
   const me = store.deviceId;
   $('lobbyTitle').textContent = g?.zombie ? '🧟 Salon · mode zombie' : '🎯 Salon';
   let t = `Partie ${span(store.code, css('--red'))}<br>`;
-  if (!g) t += "⏳ En attente de l'organisateur… Il doit créer la partie avec ce même code.";
+  if (!g) t += SPECTATOR ? "⏳ En attente de la partie… L'organisateur doit la créer dans l'appli Android avec ce même code."
+    : "⏳ En attente de l'organisateur… Il doit créer la partie avec ce même code.";
   else if (host) t += 'Vous organisez la partie. Choisissez les règles, attendez les joueurs, puis lancez-la.';
   else if (g.started) t += span('▶ La partie a commencé, vous la rejoignez…', css('--orange'));
+  else if (SPECTATOR) t += `⏳ ${esc(g.hostName)} prépare la partie. Vous la suivrez ici en spectateur dès qu'elle sera lancée.`;
   else t += `⏳ ${esc(g.hostName)} prépare la partie. Choisissez votre rôle : la partie démarrera toute seule ici quand ${esc(g.hostName)} la lancera.`;
   $('lobbyText').innerHTML = t;
 
@@ -386,7 +397,8 @@ function renderLobby() {
   $('webTargetWarn').innerHTML = `⚠ <b>${cap(tm.target)} sur la version web :</b> votre position ne part que si cette page reste ouverte, écran allumé. Si vous verrouillez le téléphone, les ${tm.hunters} ne vous voient plus.` +
     (isIOS ? '' : ' Sur Android, préférez l\'appli.');
 
-  const ps = [{ id: me, name: store.name, emoji: store.emoji, role: want }];
+  $('roleCard').classList.toggle('hidden', SPECTATOR);
+  const ps = SPECTATOR ? [] : [{ id: me, name: store.name, emoji: store.emoji, role: want }];
   if (g) {
     if (g.started) ps.push(...g.roster.filter((p) => p.id !== me), ...lobbyPlayers(g).filter((p) => !g.roster.some((x) => x.id === p.id)));
     else ps.push(...lobbyPlayers(g));
@@ -406,7 +418,7 @@ function renderLobby() {
   $('rulesSummary').classList.toggle('hidden', !(g && !host));
   if (g && !host) $('rulesSummary').textContent = rulesText(g);
   $('launch').classList.toggle('hidden', !(g && host));
-  $('leave').textContent = host ? 'Annuler' : 'Quitter le salon';
+  $('leave').textContent = host ? 'Annuler' : SPECTATOR ? 'Quitter' : 'Quitter le salon';
 }
 
 async function chooseRole(r) {
@@ -655,7 +667,8 @@ function renderGame() {
   const lines = [];
   let hl = '';
   const orange = light(css('--orange')), red = light(css('--red'));
-  $('cardTop').textContent = `${isTarget ? tm.targetIcon : tm.hunterIcon} ${store.emoji} ${store.name} · ${cap(isTarget ? tm.target : tm.hunter)} · partie ${store.code}` +
+  $('cardTop').textContent = (SPECTATOR ? `👀 Spectateur · partie ${store.code}`
+    : `${isTarget ? tm.targetIcon : tm.hunterIcon} ${store.emoji} ${store.name} · ${cap(isTarget ? tm.target : tm.hunter)} · partie ${store.code}`) +
     (g && g.durationMin > 0 ? `  ·  ⏱ Reste ${durationText(g.endsAt - now)}` : '');
   if (!g) hl = 'En attente du lancement…';
   else if (isTarget) {
@@ -726,6 +739,7 @@ function renderGame() {
     }
     const zl = zoneLine(g, now); if (zl) lines.push(zl);
   }
+  if (SPECTATOR && g && !Object.values(store.mates).length) lines.push(`👀 Vous suivez la partie : les ${tm.hunters} apparaîtront sur la carte dès qu'ils bougent`);
   if (store.error) lines.push(span('⚠ ' + store.error, orange));
   if (locDenied) lines.push(span('📍 Localisation refusée : autorisez-la pour ce site dans les réglages du navigateur', orange));
   $('headline').innerHTML = hl;
@@ -742,6 +756,7 @@ function renderGame() {
   $('fabTarget').classList.toggle('hidden', isTarget);
   $('fabTarget').textContent = tm.targetIcon;
   $('mainBtn').textContent = isTarget ? tm.caughtBtnTarget : tm.caughtBtnHunter;
+  $('mainBtn').classList.toggle('hidden', SPECTATOR);
   $('scramble').textContent = `🌫 Brouiller (${store.scrambleLeft})`;
   $('scramble').classList.toggle('off', !(store.scrambleLeft > 0 && !store.scramblePending));
   $('skip').textContent = `🙈 Sauter un envoi (${store.skipLeft})`;
@@ -821,7 +836,8 @@ function showMenu() {
     const p = lastPos(t);
     window.open(isIOS ? `https://maps.apple.com/?q=${p.lat},${p.lon}` : `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}`, '_blank');
   }]);
-  if (store.isHost) items.push(['🛑 Arrêter la partie (pour tous)', () => confirmBox(null, "Arrêter la partie ? Elle s'arrête pour tout le monde.", 'Arrêter', () => {
+  if (SPECTATOR) items.push(['🚪 Arrêter de suivre la partie', () => confirmBox(null, 'Arrêter de suivre la partie ?', 'Quitter', backHome)]);
+  else if (store.isHost) items.push(['🛑 Arrêter la partie (pour tous)', () => confirmBox(null, "Arrêter la partie ? Elle s'arrête pour tout le monde.", 'Arrêter', () => {
     const g = store.game;
     if (!g) return backHome();
     const end = { game: g.id, reason: 'stopped', by: store.name, at: Date.now() };
