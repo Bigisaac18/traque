@@ -31,7 +31,8 @@ jobs:
         run: ./gradlew assembleRelease --no-daemon
       - name: Pas de clé, pas de publication
         if: env.KEYSTORE_B64 == ''
-        run: echo "::warning::Secrets TRAQUE_KEYSTORE_B64 / TRAQUE_KEYSTORE_PASSWORD absents : APK compilé mais non publié."
+        run: |
+          echo "::warning::Secrets TRAQUE_KEYSTORE_B64 et TRAQUE_KEYSTORE_PASSWORD absents, APK compilé mais non publié."
       - name: Renommer
         if: env.KEYSTORE_B64 != ''
         run: cp app/build/outputs/apk/release/app-release.apk Traque.apk
