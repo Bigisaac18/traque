@@ -47,6 +47,11 @@ class Store(ctx: Context) {
     var ruleHead: Int get() = gi("ruleHead", 5); set(v) = pi("ruleHead", v)
     var rulePowers: Int get() = gi("rulePowers", 1); set(v) = pi("rulePowers", v)
     var ruleZombie: Boolean get() = gb("ruleZombie"); set(v) = pb("ruleZombie", v)
+    /** Envoi aléatoire entre ruleInterval et ruleIntervalMax (égaux = intervalle fixe). */
+    var ruleIntervalMax: Int get() = gi("ruleIntervalMax", 0).let { if (it < ruleInterval) ruleInterval else it }; set(v) = pi("ruleIntervalMax", v)
+    var ruleShrink: Int get() = gi("ruleShrink", 0); set(v) = pi("ruleShrink", v)
+    var ruleHunterFuzz: Int get() = gi("ruleHunterFuzz", 150); set(v) = pi("ruleHunterFuzz", v)
+    var ruleFlag: Int get() = gi("ruleFlag", 0); set(v) = pi("ruleFlag", v)
 
     /** Rôle choisi dans le salon d'attente (cible / chasseur). */
     var wantRole: String get() = gs("wantRole") ?: ROLE_HUNTER; set(v) = ps("wantRole", v)
@@ -97,6 +102,16 @@ class Store(ctx: Context) {
     // côté cible
     var lastOk: Long get() = gl("lastOk"); set(v) = pl("lastOk", v)
     var nextSendAt: Long get() = gl("nextSendAt"); set(v) = pl("nextSendAt", v)
+    /** Dernier n° d'envoi traité (envoyé ou sauté). */
+    var lastSlot: Int get() = gi("lastSlot", -1); set(v) = pi("lastSlot", v)
+    /** Drapeau à atteindre (mode drapeaux). */
+    var flag: Pair<Double, Double>?
+        get() = gs("flag")?.split(",")?.let { runCatching { it[0].toDouble() to it[1].toDouble() }.getOrNull() }
+        set(v) = ps("flag", v?.let { "${it.first},${it.second}" })
+    var flagSince: Long get() = gl("flagSince"); set(v) = pl("flagSince", v)
+    // battle royale : paliers déjà annoncés
+    var zoneStage: Int get() = gi("zoneStage", 0); set(v) = pi("zoneStage", v)
+    var zoneWarned: Int get() = gi("zoneWarned", 0); set(v) = pi("zoneWarned", v)
     var scrambleLeft: Int get() = gi("scrambleLeft", 0); set(v) = pi("scrambleLeft", v)
     var skipLeft: Int get() = gi("skipLeft", 0); set(v) = pi("skipLeft", v)
     var scramblePending: Boolean get() = gb("scramblePending"); set(v) = pb("scramblePending", v)
@@ -113,11 +128,15 @@ class Store(ctx: Context) {
     /** Entre dans une partie lancée avec le rôle donné (au lancement, en retard ou mordu). */
     fun enter(newRole: String, g: Game) {
         role = newRole
+        val now = System.currentTimeMillis()
         if (newRole == ROLE_TARGET) {
             scrambleLeft = g.powers
             skipLeft = g.powers
-            nextSendAt = 0
+            // en retard : on attend le prochain envoi commun, pour rester synchronisé avec les autres
+            lastSlot = if (now < g.start + 2 * 60_000) -1 else g.slotIndex(now)
         }
+        zoneStage = g.zoneStage(now)
+        zoneWarned = zoneStage
         for (p in g.roster) if (p.role == ROLE_TARGET) updateTarget(p.id, p.name, p.emoji) { it }
         if (newRole == ROLE_TARGET) updateTarget(deviceId, name, emoji) { it }
     }
@@ -140,7 +159,7 @@ class Store(ctx: Context) {
         private val GAME_KEYS = listOf(
             "game", "ended", "gamePublished", "targets", "mates", "trails", "lastOk",
             "nextSendAt", "seenHunters", "seenAt", "scrambleLeft", "skipLeft",
-            "scramblePending", "skipPending",
+            "scramblePending", "skipPending", "lastSlot", "flag", "flagSince", "zoneStage", "zoneWarned",
         )
     }
 }

@@ -109,6 +109,25 @@ object MapUi {
         setOnClickListener { _, _, _ -> false }
     }
 
+    /** Prochaine zone (battle royale) : contour en pointillés. */
+    fun nextZoneCircle(ctx: Context, map: MapView, z: Zone, color: Int) = Polygon(map).apply {
+        points = Polygon.pointsAsCircle(GeoPoint(z.lat, z.lon), z.radius.toDouble())
+        fillPaint.color = Color.TRANSPARENT
+        outlinePaint.color = color
+        outlinePaint.strokeWidth = ctx.dp(2).toFloat()
+        outlinePaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(ctx.dp(8).toFloat(), ctx.dp(6).toFloat()), 0f)
+        setOnClickListener { _, _, _ -> false }
+    }
+
+    /** Cercle flou (position approximative), sans point exact. */
+    fun fuzzyCircle(map: MapView, lat: Double, lon: Double, r: Double, color: Int) = Polygon(map).apply {
+        points = Polygon.pointsAsCircle(GeoPoint(lat, lon), r.coerceAtLeast(5.0))
+        fillPaint.color = Color.argb(55, Color.red(color), Color.green(color), Color.blue(color))
+        outlinePaint.color = Color.argb(200, Color.red(color), Color.green(color), Color.blue(color))
+        outlinePaint.strokeWidth = 3f
+        setOnClickListener { _, _, _ -> false }
+    }
+
     fun accuracyCircle(map: MapView, p: Position, color: Int) = Polygon(map).apply {
         points = Polygon.pointsAsCircle(GeoPoint(p.lat, p.lon), p.accuracy.toDouble().coerceAtLeast(5.0))
         fillPaint.color = Color.argb(40, Color.red(color), Color.green(color), Color.blue(color))

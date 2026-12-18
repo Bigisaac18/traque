@@ -14,6 +14,32 @@ fun distanceM(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
 fun pathLength(points: List<Pair<Double, Double>>): Double =
     points.zipWithNext().sumOf { (a, b) -> distanceM(a.first, a.second, b.first, b.second) }
 
+/** Point situé à [dist] mètres de (lat, lon), dans la direction [bearing] (radians). */
+fun offsetM(lat: Double, lon: Double, dist: Double, bearing: Double): Pair<Double, Double> =
+    (lat + dist * Math.cos(bearing) / 111_320.0) to
+        (lon + dist * Math.sin(bearing) / (111_320.0 * Math.cos(Math.toRadians(lat))))
+
+/** Point au hasard dans un cercle de rayon [r] (le vrai point peut être n'importe où dedans). */
+fun randomInCircle(lat: Double, lon: Double, r: Double, rnd: java.util.Random = java.util.Random()): Pair<Double, Double> =
+    offsetM(lat, lon, Math.sqrt(rnd.nextDouble()) * r, rnd.nextDouble() * 2 * Math.PI)
+
+/** Rayon du cercle de flou d'une cible qui n'a pas encore atteint son drapeau. */
+fun flagRadius(g: Game, flagSince: Long, now: Long): Int {
+    if (g.flagMin <= 0 || flagSince <= 0) return 0
+    val since = maxOf(flagSince, g.firstPosAt)
+    val f = 1.0 - (now - since).toDouble() / (g.flagMin * 60_000.0)
+    return (Game.FLAG_R0 * f.coerceIn(0.0, 1.0)).toInt()
+}
+
+/** Nombre « au hasard » dans [0, 1) mais identique sur tous les téléphones pour une même graine (splitmix64). */
+fun seeded(seed: Long): Double {
+    var z = seed + -0x61c8864680b583ebL
+    z = (z xor (z ushr 30)) * -0x40a7b892e31b1a47L
+    z = (z xor (z ushr 27)) * -0x6b2fb644ecceee15L
+    z = z xor (z ushr 31)
+    return (z ushr 11).toDouble() / (1L shl 53).toDouble()
+}
+
 /** Zone de jeu : un cercle. */
 data class Zone(val lat: Double, val lon: Double, val radius: Int) {
     fun contains(la: Double, lo: Double) = distanceM(la, lo, lat, lon) <= radius
@@ -35,6 +61,10 @@ data class Game(
     val created: Long = start,
     val mode: String = MODE_CLASSIC,
     val roster: List<Player> = emptyList(), // rôles figés au lancement
+    val intervalMax: Int = intervalMin,     // > intervalMin : envois à intervalle aléatoire
+    val shrinkPct: Int = 0,                 // battle royale : rayon final en % (0 = zone fixe)
+    val hunterFuzzM: Int = 0,               // flou des chasseurs vus par les cibles
+    val flagMin: Int = 0,                   // drapeaux : minutes pour que le cercle devienne exact (0 = sans)
 ) {
     /** start = 0 : la partie est encore dans le salon d'attente. */
     val started get() = start > 0
@@ -42,6 +72,74 @@ data class Game(
     val intervalMs get() = intervalMin * 60_000L
     val endsAt get() = if (durationMin > 0) start + durationMin * 60_000L else Long.MAX_VALUE
     val firstPosAt get() = start + headStartMin * 60_000L
+    val randomInterval get() = intervalMax > intervalMin
+
+    // ---- calendrier des envois : le même sur tous les téléphones (tiré du n° de partie) ----
+
+    /** Délai entre l'envoi k-1 et l'envoi k. */
+    private fun gap(k: Int): Long {
+        val min = intervalMin * 60_000L
+        val max = maxOf(intervalMax, intervalMin) * 60_000L
+        if (max == min) return min
+        return min + (seeded(id.hashCode().toLong() * 1_000_003L + k) * (max - min)).toLong() / 1000 * 1000
+    }
+
+    /** Heure de l'envoi n° k (le n° 0 est à la fin de l'avance des cibles). */
+    fun slotTime(k: Int): Long {
+        var t = firstPosAt
+        for (i in 1..k) t += gap(i)
+        return t
+    }
+
+    /** N° du dernier envoi prévu avant [t] (-1 s'il n'y en a pas encore eu). */
+    fun slotIndex(t: Long): Int {
+        if (t < firstPosAt) return -1
+        var k = 0
+        var s = firstPosAt
+        while (true) {
+            val n = s + gap(k + 1)
+            if (n > t) return k
+            s = n
+            k++
+        }
+    }
+
+    /** Fenêtre dans laquelle tombera le prochain envoi (début, fin). */
+    fun nextWindow(t: Long): Pair<Long, Long> {
+        val k = slotIndex(t)
+        if (k < 0) return firstPosAt to firstPosAt
+        val last = slotTime(k)
+        return last + intervalMin * 60_000L to last + maxOf(intervalMax, intervalMin) * 60_000L
+    }
+
+    // ---- battle royale : la zone rétrécit par paliers ----
+
+    val shrinks get() = shrinkPct in 1..99 && zone != null && durationMin > 0
+
+    /** Heure du rétrécissement n° s (1..SHRINK_STAGES). */
+    fun shrinkTime(s: Int) = firstPosAt + s * (endsAt - firstPosAt) / (SHRINK_STAGES + 1)
+
+    fun zoneStage(t: Long): Int = if (!shrinks) 0 else (1..SHRINK_STAGES).count { shrinkTime(it) <= t }
+
+    fun zoneForStage(st: Int): Zone? {
+        val z = zone ?: return null
+        if (!shrinks || st <= 0) return z
+        val rEnd = z.radius * shrinkPct / 100.0
+        // centre final tiré au hasard (le même pour tous), la zone finale reste dans la zone de départ
+        val r = java.util.Random(id.hashCode().toLong() * 7_919L + 17)
+        val (clat, clon) = offsetM(z.lat, z.lon, Math.sqrt(r.nextDouble()) * (z.radius - rEnd) * 0.9, r.nextDouble() * 2 * Math.PI)
+        val f = st.toDouble() / SHRINK_STAGES
+        return Zone(z.lat + (clat - z.lat) * f, z.lon + (clon - z.lon) * f, (z.radius - (z.radius - rEnd) * f).toInt())
+    }
+
+    fun zoneAt(t: Long) = zoneForStage(zoneStage(t))
+
+    /** Prochain rétrécissement : (heure, nouvelle zone), ou null. */
+    fun nextZone(t: Long): Pair<Long, Zone>? {
+        val st = zoneStage(t)
+        if (!shrinks || st >= SHRINK_STAGES) return null
+        return shrinkTime(st + 1) to zoneForStage(st + 1)!!
+    }
 
     fun toJson(): JSONObject = JSONObject()
         .put("type", "game").put("game", id).put("start", start).put("dur", durationMin)
@@ -49,6 +147,7 @@ data class Game(
         .put("host", hostId).put("tname", hostName).put("head", headStartMin).put("pow", powers)
         .put("created", created).put("mode", mode)
         .put("roster", JSONArray(roster.map { it.toJson() }))
+        .put("imax", intervalMax).put("shrink", shrinkPct).put("hfuzz", hunterFuzzM).put("flag", flagMin)
         .apply { zone?.let { put("zlat", it.lat); put("zlon", it.lon); put("zr", it.radius) } }
 
     companion object {
@@ -60,10 +159,16 @@ data class Game(
             o.optInt("head", 0), o.optInt("pow", 0),
             o.optLong("created", o.getLong("start")), o.optString("mode", MODE_CLASSIC),
             (o.optJSONArray("roster") ?: JSONArray()).let { a -> (0 until a.length()).map { Player.fromJson(a.getJSONObject(it)) } },
+            o.optInt("imax", o.getInt("int")), o.optInt("shrink", 0), o.optInt("hfuzz", 0), o.optInt("flag", 0),
         )
 
         const val MODE_CLASSIC = "classic"
         const val MODE_ZOMBIE = "zombie"
+        const val SHRINK_STAGES = 5
+        /** Rayon du cercle d'une cible juste après avoir atteint un drapeau. */
+        const val FLAG_R0 = 600
+        /** Distance à laquelle un drapeau est atteint. */
+        const val FLAG_REACH = 40
     }
 }
 
@@ -122,6 +227,7 @@ data class TargetState(
     val skippedAt: Long = 0,        // dernier envoi sauté (pouvoir)
     val outAlerted: Boolean = false,
     val lostAlerted: Boolean = false,
+    val flags: Int = 0,             // drapeaux atteints
 ) {
     val last get() = history.lastOrNull()
     val caught get() = caughtBy != null
@@ -130,7 +236,7 @@ data class TargetState(
         .put("id", id).put("name", name).put("emo", emoji)
         .put("hist", JSONArray(history.map { it.toJson("") }))
         .put("cby", caughtBy ?: JSONObject.NULL).put("cat", caughtAt).put("skip", skippedAt)
-        .put("oa", outAlerted).put("la", lostAlerted)
+        .put("oa", outAlerted).put("la", lostAlerted).put("fl", flags)
 
     companion object {
         const val MAX_HISTORY = 200
@@ -140,7 +246,7 @@ data class TargetState(
                 o.getString("id"), o.optString("name", "?"), o.optString("emo", "🎯"),
                 (0 until h.length()).map { Position.fromJson(h.getJSONObject(it)) },
                 if (o.isNull("cby")) null else o.optString("cby"), o.optLong("cat"), o.optLong("skip"),
-                o.optBoolean("oa"), o.optBoolean("la"),
+                o.optBoolean("oa"), o.optBoolean("la"), o.optInt("fl"),
             )
         }
     }

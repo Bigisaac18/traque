@@ -114,6 +114,31 @@ class ScreenshotTest {
         s.lastOk = now - 2 * 60_000
     })
 
+    @Test fun targetFlagShrink() = shoot("4c_cible_drapeau_zone", { s ->
+        s.role = Store.ROLE_TARGET
+        val now = System.currentTimeMillis()
+        val g = Game("g2", now - 50 * 60_000, 120, 2, 0, 0, Zone(48.8566, 2.3522, 1500), "zz", "Léa", 0, 1,
+            intervalMax = 6, shrinkPct = 25, hunterFuzzM = 150, flagMin = 20)
+        s.game = g
+        s.targets = mapOf(s.deviceId to TargetState(s.deviceId, "Léo", "🦊", listOf(pos(48.856, 2.352, 2)), flags = 2))
+        s.flag = 48.8605 to 2.3555
+        s.flagSince = now - 8 * 60_000
+        s.seenHunters = mapOf("m1" to Mate("m1", "Max", "🐺", 48.8585, 2.3465, 150f, now - 120_000))
+        s.seenAt = now - 2 * 60_000
+        s.lastOk = now - 2 * 60_000
+    })
+
+    @Test fun hunterRandom() = shoot("3b_chasseur_hasard", { s ->
+        s.role = Store.ROLE_HUNTER
+        val now = System.currentTimeMillis()
+        s.game = Game("g2", now - 50 * 60_000, 120, 2, 0, 0, Zone(48.8566, 2.3522, 1500), "zz", "Léa", 0, 1,
+            intervalMax = 6, shrinkPct = 25)
+        s.targets = mapOf(
+            "t1" to TargetState("t1", "Léa", "🐯", listOf(pos(48.853, 2.349, 6), pos(48.855, 2.351, 2)), flags = 1),
+            "t2" to TargetState("t2", "Tom", "🐸", listOf(pos(48.860, 2.345, 2))),
+        )
+    })
+
     @Test fun endZombie() = shoot("5b_fin_zombie", { s ->
         s.role = Store.ROLE_HUNTER
         val g = game(s, zombie = true)

@@ -35,6 +35,8 @@ object Notifs {
     const val P_OUT = 9
     const val P_CAUGHT = 10
     const val P_POWER = 11
+    const val P_ZONE = 12
+    const val P_FLAG = 13
 
     fun createChannels(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)

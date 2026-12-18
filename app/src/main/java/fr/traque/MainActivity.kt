@@ -531,8 +531,10 @@ class MainActivity : Activity(), SensorEventListener {
             if (it.zombie) "Les survivants mordus deviennent zombies. Les zombies gagnent s'ils mordent tout le monde, les survivants s'ils tiennent jusqu'à la fin."
             else "Les chasseurs doivent attraper toutes les cibles avant la fin."
         })
-        hostRules.addView(choiceRow("Position envoyée toutes les",
-            listOf("2 min" to 2, "5 min" to 5, "10 min" to 10), { store.ruleInterval }, { store.ruleInterval = it }, upd))
+        hostRules.addView(choiceRow("Position envoyée toutes les (🎲 = au hasard, la même heure pour tous)",
+            listOf("2 min" to 202, "5 min" to 505, "10 min" to 1010, "🎲 2–6" to 206, "🎲 4–10" to 410),
+            { store.ruleInterval * 100 + store.ruleIntervalMax },
+            { store.ruleInterval = it / 100; store.ruleIntervalMax = it % 100 }, upd))
         hostRules.addView(termLabel(choiceRow("",
             listOf("Aucune" to 0, "5 min" to 5, "10 min" to 10, "15 min" to 15), { store.ruleHead }, { store.ruleHead = it }, upd)) {
             "Avance des ${it.targets} avant la 1re position"
@@ -546,9 +548,26 @@ class MainActivity : Activity(), SensorEventListener {
             listOf("Aucun" to 0, "1 de chaque" to 1, "2 de chaque" to 2), { store.rulePowers }, { store.rulePowers = it }, upd)) {
             "Pouvoirs de chaque ${it.target} (brouiller / sauter un envoi)"
         })
+        hostRules.addView(termLabel(choiceRow("",
+            listOf("Exacte" to 0, "±150 m" to 150, "±300 m" to 300), { store.ruleHunterFuzz }, { store.ruleHunterFuzz = it }, upd)) {
+            "Position des ${it.hunters} vue par les ${it.targets} (à chaque envoi)"
+        })
+        hostRules.addView(termLabel(choiceRow("",
+            listOf("Non" to 0, "15 min" to 15, "30 min" to 30), { store.ruleFlag }, { store.ruleFlag = it }, upd)) {
+            "🚩 Drapeaux à rejoindre pour les ${it.targets}"
+        })
+        hostRules.addView(termLabel(label("", 12f, top = 4)) {
+            "Chaque ${it.target} a un drapeau à atteindre (visible par elle seule). Au départ, sa position est floue " +
+                "(±${Game.FLAG_R0} m), puis le cercle se resserre jusqu'à être exact au bout du temps choisi. " +
+                "Drapeau atteint : le cercle se réélargit et un nouveau drapeau apparaît."
+        })
         hostRules.addView(choiceRow("Zone de jeu (rayon)",
             listOf("Aucune" to 0, "500 m" to 500, "1 km" to 1000, "2 km" to 2000, "5 km" to 5000),
             { store.ruleZone }, { store.ruleZone = it }, { updateDraft(); drawRulesZone(fit = true) }))
+        hostRules.addView(choiceRow("⭕ Zone qui rétrécit (battle royale) : rayon final",
+            listOf("Non" to 0, "50 %" to 50, "25 %" to 25, "10 %" to 10), { store.ruleShrink }, { store.ruleShrink = it }, upd))
+        hostRules.addView(label("La zone rétrécit en 5 fois pendant la partie (il faut une zone et une durée). " +
+            "La prochaine zone est affichée en pointillés.", 12f, top = 4))
         hostRules.addView(label("Touchez la carte pour placer le centre de la zone (par défaut : votre position).", 12f, top = 6))
 
         rulesMap = MapUi.newMap(this, store.mapStyle, pal.dark)
@@ -596,6 +615,10 @@ class MainActivity : Activity(), SensorEventListener {
             powers = store.rulePowers,
             created = created,
             mode = if (store.ruleZombie) Game.MODE_ZOMBIE else Game.MODE_CLASSIC,
+            intervalMax = store.ruleIntervalMax,
+            shrinkPct = store.ruleShrink,
+            hunterFuzzM = store.ruleHunterFuzz,
+            flagMin = store.ruleFlag,
         )
     }
 
@@ -694,6 +717,8 @@ class MainActivity : Activity(), SensorEventListener {
             return
         }
         if (store.ruleZone > 0 && zoneCenter == null) return toast("Touchez la carte pour placer la zone de jeu")
+        if (store.ruleShrink > 0 && (store.ruleZone == 0 || store.ruleDuration == 0))
+            return toast("La zone qui rétrécit demande une zone de jeu et une durée")
         val tm = Terms.of(g)
         val roster = lobbyPlayers(g).map { it.copy(game = g.id) } +
             Player(store.deviceId, store.name, store.emoji, want, System.currentTimeMillis(), g.id)
@@ -784,7 +809,13 @@ class MainActivity : Activity(), SensorEventListener {
         val mapBox = FrameLayout(this)
         map = MapUi.newMap(this, store.mapStyle, pal.dark)
         mapBox.addView(map)
-        compass = CompassView(this, pal).apply { setOnClickListener { centerOnTarget(cycle = false) } }
+        compass = CompassView(this, pal).apply {
+            setOnClickListener {
+                val f = store.flag
+                if (store.role == Store.ROLE_TARGET && f != null) map.controller.animateTo(GeoPoint(f.first, f.second))
+                else centerOnTarget(cycle = false)
+            }
+        }
         mapBox.addView(compass, FrameLayout.LayoutParams(dp(84), dp(98), Gravity.TOP or Gravity.END).apply {
             setMargins(0, dp(10), dp(10), 0)
         })
@@ -849,15 +880,21 @@ class MainActivity : Activity(), SensorEventListener {
                     sb.append("\n⏳ Avance : ").colored(mmss(g.firstPosAt - now), light(pal.orange))
                         .append(" avant votre 1re position. Fuyez !")
                 } else {
-                    val next = store.nextSendAt
                     sb.append("\n📡 ")
-                    if (next <= now) sb.append("Envoi de votre position…")
-                    else sb.append("Prochain envoi dans ").colored(mmss(next - now), Color.WHITE)
+                    appendNextPing(sb, g, now)
                     if (store.lastOk > 0) sb.append(" · dernier à ${Notifs.hhmm(store.lastOk)}")
                 }
                 if (store.scramblePending) sb.append("\n🌫 Votre prochaine position sera brouillée")
-                if (store.skipPending) sb.append("\n🙈 Envoi sauté en cours…")
+                if (store.skipPending) sb.append("\n🙈 Votre prochain envoi sera sauté")
                 timeLeft(g)?.let { sb.append("\n⏱ $it") }
+                store.flag?.let { f ->
+                    sb.append("\n🚩 Drapeau")
+                    myLoc?.myLocation?.let { me -> sb.append(" à ").colored(Notifs.km(distanceM(me.latitude, me.longitude, f.first, f.second)), Color.WHITE) }
+                    val r = flagRadius(g, store.flagSince, now)
+                    sb.append(" · votre cercle : ").colored(if (r > 0) "±$r m" else "exact !", light(if (r < 150) pal.red else pal.orange))
+                    targets[store.deviceId]?.flags?.takeIf { it > 0 }?.let { sb.append(" · $it atteint${if (it > 1) "s" else ""}") }
+                }
+                appendZone(sb, g, now)
                 // les chasseurs, tels qu'ils étaient à mon dernier envoi
                 val seen = store.seenHunters
                 if (store.seenAt > 0) {
@@ -867,7 +904,7 @@ class MainActivity : Activity(), SensorEventListener {
                         sb.append("${seen.size} ${if (seen.size > 1) tm.hunters else tm.hunter} vu${if (seen.size > 1) "s" else ""} à ${Notifs.hhmm(store.seenAt)}")
                         val mine = targets[store.deviceId]?.last
                         if (mine != null) seen.values.minOfOrNull { distanceM(mine.lat, mine.lon, it.lat, it.lon) }?.let {
-                            sb.append(" · le plus proche à ").colored(Notifs.km(it), light(if (it < 300) pal.red else pal.orange))
+                            sb.append(" · le plus proche à ~").colored(Notifs.km(it), light(if (it < 300) pal.red else pal.orange))
                         }
                     }
                 } else if (now >= g.firstPosAt) sb.append("\n👀 Vous verrez les ${tm.hunters} à chaque envoi de votre position")
@@ -901,21 +938,21 @@ class MainActivity : Activity(), SensorEventListener {
                             if (p.battery >= 0) sb.append(" · 🔋${p.battery} %")
                             distanceTo(p)?.let { sb.append(" · ${Notifs.km(it)}") }
                             if (p.scrambled) sb.append(" · 🌫 brouillée")
+                            if (t.flags > 0) sb.append(" · 🚩${t.flags}")
                             if (p.outOfZone) sb.append(" · ").colored("HORS ZONE", light(pal.orange))
                             val ref = maxOf(p.sent, t.skippedAt)
-                            if (now - ref > g.intervalMs + 10 * 60_000)
+                            val dueK = g.slotIndex(now - 10 * 60_000)
+                            if (dueK >= 0 && ref < g.slotTime(dueK) - 60_000)
                                 sb.append(" · ").colored("⚠ pas de nouvelles depuis ${Notifs.durationText(now - ref)}", light(pal.orange))
                         }
                     }
                 }
                 if (now >= g.firstPosAt) {
-                    val nexts = targets.values.filter { !it.caught }
-                        .map { maxOf(it.last?.sent ?: g.firstPosAt, it.skippedAt) + g.intervalMs }
-                    nexts.minOrNull()?.let { n ->
-                        sb.append(if (n > now) "\n⏱ Prochaine position ≈ ${Notifs.hhmm(n)}" else "\n⏱ Prochaine position imminente…")
-                    }
+                    sb.append("\n📡 ")
+                    appendNextPing(sb, g, now)
                 }
                 timeLeft(g)?.let { sb.append(if (now >= g.firstPosAt) " · $it" else "\n⏱ $it") }
+                appendZone(sb, g, now)
             }
         }
         store.error?.let { sb.append("\n").colored("⚠ $it", light(pal.orange)) }
@@ -939,6 +976,26 @@ class MainActivity : Activity(), SensorEventListener {
         updateCompass()
     }
 
+    /** Prochain envoi commun : compte à rebours (fixe) ou fenêtre (au hasard). */
+    private fun appendNextPing(sb: SpannableStringBuilder, g: Game, now: Long) {
+        val (a, b) = g.nextWindow(now)
+        when {
+            a == b && a > now -> sb.append("Prochaine position dans ").colored(mmss(a - now), Color.WHITE)
+            a == b -> sb.append("Positions en cours d'envoi…")
+            now < a -> sb.append("Prochaine position entre ").colored("${Notifs.hhmm(a)} et ${Notifs.hhmm(b)}", Color.WHITE)
+            else -> sb.append("Prochaine position ").colored("d'un instant à l'autre", light(pal.orange)).append(" (avant ${Notifs.hhmm(b)})")
+        }
+    }
+
+    private fun appendZone(sb: SpannableStringBuilder, g: Game, now: Long) {
+        if (!g.shrinks || now < g.start) return
+        val nz = g.nextZone(now)
+        sb.append("\n⭕ ")
+        if (nz == null) sb.append("Zone finale (${Notifs.km(g.zoneAt(now)!!.radius.toDouble())})")
+        else sb.append("La zone rétrécit dans ").colored(mmss(nz.first - now), light(if (nz.first - now < 120_000) pal.red else pal.orange))
+            .append(" → ${Notifs.km(nz.second.radius.toDouble())}")
+    }
+
     private fun timeLeft(g: Game): String? =
         if (g.durationMin == 0) null else "Reste ${Notifs.durationText(g.endsAt - System.currentTimeMillis())}"
 
@@ -956,9 +1013,25 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun updateCompass() {
-        val show = store.role == Store.ROLE_HUNTER && store.game != null
+        val flag = store.flag.takeIf { store.role == Store.ROLE_TARGET }
+        val show = (store.role == Store.ROLE_HUNTER || flag != null) && store.game != null
         compass.visibility = if (show) View.VISIBLE else View.GONE
         if (!show) return
+        if (flag != null) {
+            val me = myLoc?.myLocation
+            if (me == null) {
+                targetBearing = null
+                compass.label = "🚩 ?"
+            } else {
+                val a = android.location.Location("").apply { latitude = me.latitude; longitude = me.longitude }
+                val b = android.location.Location("").apply { latitude = flag.first; longitude = flag.second }
+                targetBearing = a.bearingTo(b)
+                compass.label = "🚩 ${Notifs.km(a.distanceTo(b).toDouble())}"
+            }
+            compass.color = pal.orange
+            applyCompassAngle()
+            return
+        }
         val t = focusTarget()
         val p = t?.last
         val me = myLoc?.myLocation
@@ -1012,7 +1085,7 @@ class MainActivity : Activity(), SensorEventListener {
         val targets = store.targets
         val mates = store.mates
         val sig = listOf(
-            role, g?.id, g?.zone, store.mapStyle,
+            role, g?.id, g?.zoneStage(System.currentTimeMillis()), store.flag, store.mapStyle,
             targets.values.joinToString { "${it.id}${it.last?.sent}${it.caught}" },
             mates.values.joinToString { it.id + it.t }, store.seenAt, System.currentTimeMillis() / 60_000,
         ).joinToString("|")
@@ -1020,7 +1093,12 @@ class MainActivity : Activity(), SensorEventListener {
         mapSig = sig
 
         MapUi.clearDynamic(map)
-        g?.zone?.let { map.overlays.add(MapUi.zoneCircle(this, map, it, pal.orange)) }
+        val now0 = System.currentTimeMillis()
+        g?.zoneAt(now0)?.let { map.overlays.add(MapUi.zoneCircle(this, map, it, pal.orange)) }
+        g?.nextZone(now0)?.let { map.overlays.add(MapUi.nextZoneCircle(this, map, it.second, if (pal.dark) Color.WHITE else pal.text)) }
+        if (role == Store.ROLE_TARGET) store.flag?.let { f ->
+            map.overlays.add(MapUi.dot(this, map, GeoPoint(f.first, f.second), pal.orange, "🚩 Drapeau", "Votre drapeau : allez-y !"))
+        }
 
         val visibleTargets = if (role == Store.ROLE_TARGET) targets.values.filter { it.id == store.deviceId } else targets.values
         val now = System.currentTimeMillis()
@@ -1038,6 +1116,8 @@ class MainActivity : Activity(), SensorEventListener {
             // la cible voit les chasseurs tels qu'ils étaient à son dernier envoi
             val at = store.seenAt
             store.seenHunters.values.forEach { m ->
+                // position approximative : un cercle, le chasseur est quelque part dedans
+                if (m.accuracy > 30) map.overlays.add(MapUi.fuzzyCircle(map, m.lat, m.lon, m.accuracy.toDouble(), Palette.hunterColor(m.id)))
                 map.overlays.add(MapUi.dot(
                     this, map, GeoPoint(m.lat, m.lon), Palette.hunterColor(m.id),
                     "${m.emoji} ${m.name}", "${m.name} · vu à ${Notifs.hhmm(at)} (${Notifs.ago(at)})",
@@ -1077,7 +1157,7 @@ class MainActivity : Activity(), SensorEventListener {
             if (newest != null) {
                 if (map.zoomLevelDouble < 14) map.controller.setZoom(16.0)
                 map.controller.animateTo(GeoPoint(newest.lat, newest.lon))
-            } else g?.zone?.let { MapUi.fitZone(map, it) }
+            } else g?.zoneAt(System.currentTimeMillis())?.let { MapUi.fitZone(map, it) }
         }
     }
 
@@ -1125,7 +1205,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun centerOnZone() {
-        val z = store.game?.zone ?: return toast("Pas de zone de jeu dans cette partie")
+        val z = store.game?.zoneAt(System.currentTimeMillis()) ?: return toast("Pas de zone de jeu dans cette partie")
         MapUi.fitZone(map, z)
     }
 
@@ -1214,13 +1294,18 @@ class MainActivity : Activity(), SensorEventListener {
             append("Mode : ${if (g.zombie) "🧟 zombie (les survivants mordus deviennent zombies)" else "🎯 classique"}\n")
             append("Organisée par : ${g.hostName}")
             if (g.started) append(" (début à ${Notifs.hhmm(g.start)})")
-            append("\nPosition toutes les ${g.intervalMin} min\n")
+            append(if (g.randomInterval) "\nPosition au hasard toutes les ${g.intervalMin} à ${g.intervalMax} min (en même temps pour tous)\n"
+                else "\nPosition toutes les ${g.intervalMin} min (en même temps pour tous)\n")
             append("Avance des ${tm.targets} : ${if (g.headStartMin == 0) "aucune" else "${g.headStartMin} min"}\n")
             append("Durée : ${if (g.durationMin == 0) "illimitée" else Notifs.durationText(g.durationMin * 60_000L)}\n")
             append("Précision : ${if (g.fuzzM == 0) "exacte" else "floue (±${g.fuzzM} m)"}\n")
             append("Pouvoirs de chaque ${tm.target} : ${if (g.powers == 0) "aucun" else "${g.powers} brouillage(s) et ${g.powers} envoi(s) sauté(s)"}\n")
-            append("Zone : ${g.zone?.let { if (it.radius >= 1000) "rayon ${it.radius / 1000} km" else "rayon ${it.radius} m" } ?: "aucune"}\n")
-            append("Les ${tm.targets} voient les ${tm.hunters} à chaque envoi de leur position.")
+            append("Zone : ${g.zone?.let { "rayon ${Notifs.km(it.radius.toDouble())}" } ?: "aucune"}")
+            if (g.shrinks) append(", rétrécit jusqu'à ${g.shrinkPct} % (battle royale)")
+            append("\n")
+            if (g.flagMin > 0) append("🚩 Drapeaux : cercle de ±${Game.FLAG_R0} m, exact en ${g.flagMin} min sans drapeau atteint\n")
+            append("Les ${tm.targets} voient les ${tm.hunters} à chaque envoi de leur position" +
+                if (g.hunterFuzzM > 0) " (à ±${g.hunterFuzzM} m près)." else ".")
         }
     }
 
@@ -1479,7 +1564,9 @@ class MainActivity : Activity(), SensorEventListener {
                     t.caught && t.caughtBy.isNullOrEmpty() -> "a abandonné après ${Notifs.durationText(surv)}"
                     t.caught -> "${tm.caught} par ${t.caughtBy} après ${Notifs.durationText(surv)}"
                     else -> "a tenu ${Notifs.durationText(surv)}"
-                }).append("\n")
+                })
+                if (t.flags > 0) sb.append(" · 🚩 ${t.flags}")
+                sb.append("\n")
             }
             val hunterTrails = store.trails.filterKeys { it !in targets }
             if (hunterTrails.isNotEmpty()) {

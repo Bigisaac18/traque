@@ -37,6 +37,8 @@ class GameService : Service() {
         private const val TICK_MS = 5_000L
         /** Rayon du pouvoir « brouiller ». */
         const val SCRAMBLE_M = 1000
+        /** La position est mesurée jusqu'à 60 s avant l'heure d'envoi, pour partir pile à l'heure. */
+        private const val PREFIX_MS = 60_000L
     }
 
     private lateinit var store: Store
@@ -138,9 +140,13 @@ class GameService : Service() {
                 val helloEvery = if (role == Store.ROLE_LOBBY) 60_000L else 5 * 60_000L
                 if (helloDue || now - lastHello > helloEvery) sayHello()
 
-                val pollMs = when (role) {
-                    Store.ROLE_LOBBY -> 10_000L
-                    Store.ROLE_TARGET -> 30_000L
+                // juste après un envoi commun, on interroge souvent : tout le monde reçoit les positions en même temps
+                val k = g?.takeIf { it.started }?.slotIndex(now) ?: -1
+                val burst = g != null && k >= 0 && now - g.slotTime(k) < 90_000
+                val pollMs = when {
+                    role == Store.ROLE_LOBBY -> 10_000L
+                    burst && role == Store.ROLE_HUNTER -> 4_000L
+                    role == Store.ROLE_TARGET -> 30_000L
                     else -> 20_000L
                 }
                 if (now - lastPoll >= pollMs) {
@@ -168,6 +174,9 @@ class GameService : Service() {
                     continue
                 }
                 if (role == Store.ROLE_HUNTER && locAllowed && !hunterLocOn) startHunterLocation()
+                // mode drapeaux : la cible a besoin de sa position en continu pour savoir si elle a atteint le drapeau
+                if (role == Store.ROLE_TARGET && g != null && g.flagMin > 0 && locAllowed && !hunterLocOn) startHunterLocation()
+                if (g != null) zoneTick(g, now)
 
                 if (g != null && now >= g.endsAt) {
                     val end = End(g.id, "time", "", g.endsAt)
@@ -243,9 +252,11 @@ class GameService : Service() {
                 else "En attente du lancement · vous serez ${if (store.wantRole == Store.ROLE_TARGET) tm.target else tm.hunter}"
             g == null -> "En attente du lancement de la partie…"
             now < g.firstPosAt -> "Avance des ${tm.targets} : première position à ${Notifs.hhmm(g.firstPosAt)}"
-            store.role == Store.ROLE_TARGET ->
-                if (store.lastOk > 0) "Dernier envoi à ${Notifs.hhmm(store.lastOk)} · prochain vers ${Notifs.hhmm(store.nextSendAt)}"
-                else "Envoi de votre position…"
+            store.role == Store.ROLE_TARGET -> {
+                val (a, b) = g.nextWindow(now)
+                (if (store.lastOk > 0) "Dernier envoi à ${Notifs.hhmm(store.lastOk)} · " else "") +
+                    if (a == b) "prochain à ${Notifs.hhmm(a)}" else "prochain entre ${Notifs.hhmm(a)} et ${Notifs.hhmm(b)}"
+            }
             else -> store.targets.values.filter { !it.caught }.joinToString(" · ") { t ->
                 t.last?.let { "${t.name} vue à ${Notifs.hhmm(it.fixTime)}" + if (it.outOfZone) " (HORS ZONE)" else "" }
                     ?: "${t.name} : pas encore de position"
@@ -270,6 +281,7 @@ class GameService : Service() {
         }
         polledOnce = true
         if (store.error == "Réseau indisponible") store.error = null
+        freshPos.clear()
         for ((_, o) in msgs) {
             try {
                 process(o, catchUp)
@@ -277,6 +289,28 @@ class GameService : Service() {
             }
         }
         msgs.lastOrNull()?.let { store.lastMsgId = it.first }
+        notifyFreshPositions()
+    }
+
+    /** Nouvelles positions reçues lors de cette lecture : (cible, position). */
+    private val freshPos = mutableListOf<Pair<String, Position>>()
+
+    /** Une seule notification pour toutes les cibles qui ont envoyé en même temps. */
+    private fun notifyFreshPositions() {
+        if (freshPos.isEmpty() || store.role != Store.ROLE_HUNTER) return
+        val tm = terms()
+        val ts = store.targets
+        val list = freshPos.distinctBy { it.first }
+        freshPos.clear()
+        list.forEach { Notifs.cancel(this, Notifs.idFor(Notifs.P_LOST, it.first)) }
+        val title = if (list.size == 1) {
+            val (id, p) = list[0]
+            "📍 Nouvelle position de ${ts[id]?.name ?: "?"}" + if (p.scrambled) " (brouillée)" else ""
+        } else "📍 ${list.size} nouvelles positions"
+        val text = list.joinToString(" · ") { (id, p) ->
+            "${ts[id]?.emoji ?: tm.targetIcon} ${ts[id]?.name ?: "?"} ±${p.accuracy.toInt()} m" + if (p.scrambled) " 🌫" else ""
+        } + " — toucher pour voir la carte"
+        Notifs.alert(this, Notifs.Kind.POSITION, Notifs.idFor(Notifs.P_POSITION, "all"), title, text)
     }
 
     private fun process(o: JSONObject, catchUp: Boolean) {
@@ -351,15 +385,11 @@ class GameService : Service() {
                 }
                 val tm = Terms.of(g)
                 if (isNew && role == Store.ROLE_HUNTER && !catchUp) {
-                    Notifs.cancel(this, Notifs.idFor(Notifs.P_LOST, from))
                     if (outAlert) Notifs.alert(
                         this, Notifs.Kind.URGENT, Notifs.idFor(Notifs.P_OUT, from),
                         "⚠ $name est sorti·e de la zone !", "Position de ${Notifs.hhmm(p.fixTime)} en dehors de la zone de jeu."
-                    ) else Notifs.alert(
-                        this, Notifs.Kind.POSITION, Notifs.idFor(Notifs.P_POSITION, from),
-                        "📍 Nouvelle position de $name" + if (p.scrambled) " (brouillée)" else "",
-                        "${Notifs.hhmm(p.fixTime)} · ±${p.accuracy.toInt()} m — toucher pour voir la carte"
                     )
+                    freshPos += from to p
                 }
                 if (isNew && role == Store.ROLE_HUNTER) store.lastOk = now
             }
@@ -367,7 +397,14 @@ class GameService : Service() {
                 store.updateTarget(from, name, emo) { it.copy(skippedAt = o.optLong("t", now), lostAlerted = false) }
                 if (role == Store.ROLE_HUNTER && !catchUp) Notifs.alert(
                     this, Notifs.Kind.INFO, Notifs.idFor(Notifs.P_POWER, from),
-                    "🙈 $name a utilisé un pouvoir", "Son prochain envoi de position est sauté."
+                    "🙈 $name a utilisé un pouvoir", "Pas de position pour cet envoi : rendez-vous au suivant."
+                )
+            }
+            "flag" -> {
+                store.updateTarget(from, name, emo) { it.copy(flags = o.optInt("n", it.flags + 1)) }
+                if (role == Store.ROLE_HUNTER && !catchUp) Notifs.alert(
+                    this, Notifs.Kind.INFO, Notifs.idFor(Notifs.P_FLAG, from),
+                    "🚩 $name a atteint un drapeau", "Sa position redevient floue (±${Game.FLAG_R0} m), puis se resserre avec le temps."
                 )
             }
             "hpos" -> {
@@ -435,61 +472,164 @@ class GameService : Service() {
 
     // ---------------- cible ----------------
 
-    private fun targetTick(g: Game, now: Long) {
+    @Volatile private var preFix: Location? = null
+    private var preFixSlot = -2
+    private var retryAt = 0L
+
+    /** Envoie la position à chaque heure d'envoi commune (calendrier partagé par tous). */
+    private fun targetTick(g: Game, now0: Long) {
+        if (g.flagMin > 0) flagTick(g, now0)
+        var now = now0
+        if (now < retryAt) return
+        var k = store.lastSlot + 1
+        val due = g.slotIndex(now)
+        if (due > k) k = due // envoi raté (pas de réseau…) : on passe directement au plus récent
+        val t = g.slotTime(k)
+        if (now < t - PREFIX_MS) return
+        if (now < t) {
+            // mesure un peu avant, envoi pile à l'heure : tout le monde part en même temps
+            if (preFixSlot != k) {
+                preFix = currentFix(g)
+                preFixSlot = k
+            }
+            now = System.currentTimeMillis()
+            if (now < t) Thread.sleep(t - now)
+        }
         if (store.skipPending) {
-            val o = JSONObject().put("type", "skip").put("game", g.id).put("t", now)
+            val o = JSONObject().put("type", "skip").put("game", g.id).put("t", t).put("slot", k)
             if (store.send(o)) {
                 store.skipPending = false
-                store.nextSendAt = max(store.nextSendAt, max(now, g.firstPosAt)) + g.intervalMs
-                store.updateTarget(store.deviceId, store.name, store.emoji) { it.copy(skippedAt = now) }
-            }
-        }
-        if (now >= g.firstPosAt && now >= store.nextSendAt) sendPosition(g)
-    }
-
-    private fun sendPosition(g: Game) {
-        val loc = getFix(store.eco)
-        val now = System.currentTimeMillis()
-        if (loc == null) {
-            store.error = "Pas de position GPS — nouvel essai dans 1 min"
-            store.nextSendAt = now + 60_000
+                store.lastSlot = k
+                store.updateTarget(store.deviceId, store.name, store.emoji) { it.copy(skippedAt = t) }
+            } else retryAt = System.currentTimeMillis() + 30_000
             return
         }
-        val out = g.zone?.let { !it.contains(loc.latitude, loc.longitude) } ?: false
+        val fix = (if (preFixSlot == k) preFix else null) ?: currentFix(g)
+        sendPosition(g, k, fix)
+    }
+
+    /** Position actuelle : celle suivie en continu si elle est récente, sinon une mesure. */
+    private fun currentFix(g: Game): Location? {
+        val f = myFix
+        if (hunterLocOn && f != null && System.currentTimeMillis() - f.time < 30_000) return f
+        return getFix(store.eco)
+    }
+
+    private fun sendPosition(g: Game, k: Int, loc: Location?) {
+        var now = System.currentTimeMillis()
+        if (loc == null) {
+            store.error = "Pas de position GPS — nouvel essai dans 30 s"
+            retryAt = now + 30_000
+            return
+        }
+        // dernières nouvelles des chasseurs, pour la photo prise au moment de l'envoi
+        poll()
+        if (store.role != Store.ROLE_TARGET || store.ended != null) return
+        now = System.currentTimeMillis()
+        val zone = g.zoneAt(now)
+        val out = zone?.let { !it.contains(loc.latitude, loc.longitude) } ?: false
         val scramble = store.scramblePending
-        val fuzz = if (scramble) max(g.fuzzM, SCRAMBLE_M) else g.fuzzM
+        val fuzz = maxOf(g.fuzzM, flagRadius(g, store.flagSince, now), if (scramble) SCRAMBLE_M else 0)
         var lat = loc.latitude
         var lon = loc.longitude
         var acc = loc.accuracy
         if (fuzz > 0) {
             // position volontairement floue : décalage aléatoire, le vrai point reste dans le cercle
-            val a = Random.nextDouble() * 2 * PI
-            val d = sqrt(Random.nextDouble()) * fuzz
-            lat += d * cos(a) / 111_320.0
-            lon += d * sin(a) / (111_320.0 * cos(Math.toRadians(loc.latitude)))
+            randomInCircle(lat, lon, fuzz.toDouble()).let { lat = it.first; lon = it.second }
             acc = max(acc, fuzz.toFloat())
         }
         val p = Position(lat, lon, acc, loc.time, battery(), now, out, scramble)
-        if (store.send(p.toJson(g.id))) {
+        if (store.send(p.toJson(g.id).put("slot", k))) {
             var alertOut = false
             store.updateTarget(store.deviceId, store.name, store.emoji) { t ->
                 alertOut = out && !t.outAlerted
                 t.copy(history = (t.history + p).takeLast(TargetState.MAX_HISTORY), outAlerted = out)
             }
             store.lastOk = now
+            store.lastSlot = k
             store.error = null
-            store.nextSendAt = now + g.intervalMs
-            // la cible découvre où sont les chasseurs au moment où elle se dévoile
-            store.seenHunters = store.mates.filterValues { now - it.t < 15 * 60_000 && store.targets[it.id]?.caught != false }
-            store.seenAt = now
             if (scramble) store.scramblePending = false
+            // la cible découvre où sont les chasseurs au moment où elle se dévoile (approximativement)
+            val hf = g.hunterFuzzM.toDouble()
+            store.seenHunters = store.mates
+                .filterValues { now - it.t < 15 * 60_000 && store.targets[it.id]?.caught != false }
+                .mapValues { (_, m) ->
+                    if (hf <= 0) m else randomInCircle(m.lat, m.lon, hf).let { (la, lo) ->
+                        m.copy(lat = la, lon = lo, accuracy = max(m.accuracy, hf.toFloat()))
+                    }
+                }
+            store.seenAt = now
             if (alertOut) Notifs.alert(
                 this, Notifs.Kind.URGENT, Notifs.idFor(Notifs.P_OUT, store.deviceId),
                 "⚠ Vous êtes hors zone !", "Les ${Terms.of(g).hunters} sont prévenus. Revenez dans la zone de jeu."
             )
         } else {
-            store.error = "Envoi impossible (réseau ?) — nouvel essai dans 1 min"
-            store.nextSendAt = now + 60_000
+            store.error = "Envoi impossible (réseau ?) — nouvel essai dans 30 s"
+            retryAt = now + 30_000
+        }
+    }
+
+    // ---------------- drapeaux ----------------
+
+    private fun flagTick(g: Game, now: Long) {
+        val me = myFix ?: return
+        val flag = store.flag
+        if (flag == null) {
+            store.flag = placeFlag(g, me, now)
+            store.flagSince = now
+            return
+        }
+        if (now < g.firstPosAt) return
+        if (me.accuracy <= 60 && distanceM(me.latitude, me.longitude, flag.first, flag.second) <= Game.FLAG_REACH) {
+            var n = 0
+            store.updateTarget(store.deviceId, store.name, store.emoji) { it.copy(flags = it.flags + 1).also { c -> n = c.flags } }
+            store.flag = placeFlag(g, me, now)
+            store.flagSince = now
+            Notifs.alert(
+                this, Notifs.Kind.INFO, Notifs.idFor(Notifs.P_FLAG, store.deviceId),
+                "🚩 Drapeau atteint !", "Votre cercle repasse à ±${Game.FLAG_R0} m. Un nouveau drapeau vous attend sur la carte."
+            )
+            store.send(JSONObject().put("type", "flag").put("game", g.id).put("n", n))
+        }
+    }
+
+    /** Nouveau drapeau entre 300 et 800 m, dans la zone (celle à venir si elle rétrécit). */
+    private fun placeFlag(g: Game, me: Location, now: Long): Pair<Double, Double> {
+        val zone = g.nextZone(now)?.second ?: g.zoneAt(now)
+        repeat(80) {
+            val p = offsetM(me.latitude, me.longitude, 300 + Random.nextDouble() * 500, Random.nextDouble() * 2 * PI)
+            if (zone == null || distanceM(p.first, p.second, zone.lat, zone.lon) <= zone.radius - 40) return p
+        }
+        return zone?.let { randomInCircle(it.lat, it.lon, it.radius * 0.8) }
+            ?: offsetM(me.latitude, me.longitude, 500.0, Random.nextDouble() * 2 * PI)
+    }
+
+    // ---------------- battle royale ----------------
+
+    private fun zoneTick(g: Game, now: Long) {
+        if (!g.shrinks) return
+        val st = g.zoneStage(now)
+        val tm = Terms.of(g)
+        if (st > store.zoneStage) {
+            store.zoneStage = st
+            store.zoneWarned = maxOf(store.zoneWarned, st)
+            val z = g.zoneForStage(st)!!
+            val out = store.role == Store.ROLE_TARGET && myFix?.let { !z.contains(it.latitude, it.longitude) } == true
+            Notifs.alert(
+                this, Notifs.Kind.URGENT, Notifs.idFor(Notifs.P_ZONE, "zone"),
+                "⭕ La zone a rétréci" + if (st == Game.SHRINK_STAGES) " (zone finale)" else "",
+                if (out) "Vous êtes dehors : rentrez vite, les ${tm.hunters} le verront !"
+                else "Nouveau rayon : ${Notifs.km(z.radius.toDouble())}."
+            )
+        }
+        val nz = g.nextZone(now) ?: return
+        if (nz.first - now <= 2 * 60_000 && store.zoneWarned < st + 1) {
+            store.zoneWarned = st + 1
+            Notifs.alert(
+                this, Notifs.Kind.INFO, Notifs.idFor(Notifs.P_ZONE, "zone"),
+                "⭕ La zone rétrécit à ${Notifs.hhmm(nz.first)}",
+                "Nouveau rayon : ${Notifs.km(nz.second.radius.toDouble())} (en pointillés sur la carte)."
+            )
         }
     }
 
@@ -554,7 +694,10 @@ class GameService : Service() {
         val now = System.currentTimeMillis()
         val since = now - myLastPub
         val moved = myLastPubFix?.distanceTo(f)?.toDouble() ?: Double.MAX_VALUE
-        if ((since >= 60_000 && moved >= 25) || since >= 5 * 60_000) {
+        // juste avant l'envoi commun : position fraîche pour la photo que prendront les cibles
+        val next = g.slotTime(g.slotIndex(now) + 1)
+        val preSlot = next - now in 0..45_000 && now - myLastPub > 60_000
+        if (preSlot || (since >= 60_000 && moved >= 25) || since >= 5 * 60_000) {
             val m = Mate(store.deviceId, store.name, store.emoji, f.latitude, f.longitude, f.accuracy, f.time)
             if (store.send(m.toJson(g.id), tries = 1)) {
                 myLastPub = now
@@ -566,10 +709,14 @@ class GameService : Service() {
     /** Prévient si une cible n'a rien envoyé depuis bien plus longtemps que prévu. */
     private fun checkLost(g: Game) {
         val now = System.currentTimeMillis()
+        // dernier envoi prévu il y a plus de 10 min : chaque cible aurait dû l'envoyer
+        val k = g.slotIndex(now - 10 * 60_000)
+        if (k < 0) return
+        val due = g.slotTime(k)
         for (t in store.targets.values) {
             if (t.caught || t.lostAlerted) continue
             val ref = maxOf(t.last?.sent ?: 0, t.skippedAt, g.firstPosAt)
-            if (now - ref > g.intervalMs + 10 * 60_000) {
+            if (ref < due - 60_000) {
                 store.updateTarget(t.id, t.name, t.emoji) { it.copy(lostAlerted = true) }
                 Notifs.alert(
                     this, Notifs.Kind.URGENT, Notifs.idFor(Notifs.P_LOST, t.id),
